@@ -102,7 +102,8 @@
         {/each}
         {#each s.transcripts as t (t.id)}
           <div class="tr"><b>{t.file}</b><span class="mono">{fmt(t.at)} · {t.lines} satır</span>
-            {#if t.dmOk}<span class="ok mono">DM GÖNDERİLDİ</span>{:else}<span class="warn mono" title={t.err}>DM GİTMEDİ</span><button class="btn small" disabled={!!busy} onclick={() => run('resend', 'Gönderiliyor', { arg: t.id })}>Tekrar gönder</button>{/if}</div>
+            {#if t.dmOk}<span class="ok mono">DM GÖNDERİLDİ</span>{:else}<span class="warn mono" title={t.err}>DM GİTMEDİ</span><button class="btn small" disabled={!!busy} onclick={() => run('resend', 'Gönderiliyor', { arg: t.id })}>Tekrar gönder</button>{/if}
+            {#if t.audio}<button class="btn small" title="Ham ses hâlâ duruyor: yeni sürümle baştan yazıya dökülür, yeni bir TXT olarak kaydedilip DM'lenir (eski TXT silinmez)." disabled={!!busy || processing || recording} onclick={() => run('process', 'Yeniden işleniyor', { arg: t.id })}>Yeniden işle</button>{/if}</div>
         {:else}{#if !s.pending.length}<p class="nt">Henüz transkript yok. Dosyalar PC'de <span class="mono">D:\Games\FRP\Qorves\Sessions\</span> klasörüne kaydedilir.</p>{/if}{/each}
       </section>
     </div>
