@@ -545,6 +545,35 @@ service cloud.firestore {
       }
     }
 
+    // ---------- QORVES RECORDER (Discord oturum kaydı) ----------
+    // Bot, PC'de çalışan exe'dir; Spark planında kendi e-posta/parola hesabıyla girer (sabit uid). Başka hiçbir yere yazamaz.
+    function isRecorder() { return signedIn() && request.auth.uid == 'qorves-recorder-bot' && request.auth.token.email == 'recorder@qorves-sistem.firebaseapp.com'; }
+    match /recorder/status {
+      allow read: if isDM() || isRecorder();
+      allow write: if isRecorder() && request.resource.data.size() < 40;
+    }
+    match /recorder/cmd {
+      allow read: if isDM() || isRecorder();
+      allow write: if isDM() && request.resource.data.keys().hasOnly(['id', 'type', 'arg', 'n', 'campaign', 'for', 'by', 'at'])
+        && request.resource.data.type in ['refresh', 'join', 'leave', 'start', 'stop', 'shutdown', 'resend', 'process']
+        && request.resource.data.id is string && request.resource.data.at is int;
+    }
+    // ---------- CHRONICLES: oturum günlükleri (evren/kampanya kapsamlı) ----------
+    // Oyuncu yalnız yayımlanmışları okur; taslaklar ve yazım yalnız DM. Bot yalnız duyuru alanlarını işaretler.
+    match /chronicles/{cid} {
+      allow read: if isDM() || (signedIn() && resource.data.status == 'published');
+      allow create, delete: if isDM();
+      allow update: if isDM() || (isRecorder() && resource.data.status == 'published'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['announcedAt', 'announceBy', 'announceMsg', 'announceErr']));
+      // Bilgi kilitli bölümler: belge kimliği = bilgi anahtarı (k.elf ...). Oyuncu yalnız kendine açılmış anahtarı okur.
+      match /gated/{key} {
+        allow read: if isDM() || (signedIn() && get(/databases/$(db)/documents/chronicles/$(cid)).data.status == 'published'
+          && key != 'k.dm' && (key == 'k.public' || (exists(/databases/$(db)/documents/grants/$(request.auth.uid))
+          && key in get(/databases/$(db)/documents/grants/$(request.auth.uid)).data.get('keys', []))));
+        allow write: if isDM();
+      }
+    }
+
     match /config/{id} {
       allow read: if signedIn();
       allow write: if isDM();

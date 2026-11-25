@@ -14,6 +14,7 @@ export const APPS: AppDef[] = [
   { id: 'persona', title: 'Persona.ID', icon: 'persona', core: true, load: safeLoad(() => import('../apps/Persona.svelte')) },
   { id: 'times', title: 'Qorves Times', icon: 'times', w: 960, h: 720, optional: true, storeTitle: 'Qorves Times', desc: 'İnsan haber ağı: saha olayları, hizip bültenleri, şirket duyuruları ve reklamlar. Yüklüyse masaüstüne kısa haber bildirimi düşer.', load: safeLoad(() => import('../apps/Times.svelte')) },
   { id: 'ghoskey', title: 'ghOS-Key', icon: 'ghoskey', optional: true, full: true, illegal: true, storeTitle: 'ghOS-Key', desc: 'Kayıt dışı sızma aracı. Ağ listesi, konsol ve saldırı minioyunları. Bağlantı izlenebilir; yakalanırsan kendi başınasın.', load: safeLoad(() => import('../apps/GhosKey.svelte')) },
+  { id: 'chronicles', title: 'CHRONICLES', icon: 'chronicles', full: true, storeTitle: 'CHRONICLES', desc: 'Oturum arşivi: her session\'ın hikâyesi, önemli olaylar, karakter gelişimi, tanışılan NPC\'ler, ganimet ve açık konular. DM onaylayıp yayımladıkça dolar.', load: safeLoad(() => import('../apps/Chronicles.svelte')) },
   { id: 'computer', title: 'Bilgisayarım', icon: 'computer', w: 780, h: 640, load: safeLoad(() => import('../apps/MyComputer.svelte')) },
   { id: 'profile', title: 'Profil', icon: 'profile', w: 720, h: 560, load: safeLoad(() => import('../apps/Profile.svelte')) },
   { id: 'logbook', title: 'Seyir Defteri', icon: 'logbook', w: 1020, h: 700, load: safeLoad(() => import('../apps/Logbook.svelte')) },

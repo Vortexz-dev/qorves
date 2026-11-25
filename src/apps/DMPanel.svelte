@@ -24,6 +24,7 @@
   import NewsTab from './dm/NewsTab.svelte';
   import HackTab from './dm/HackTab.svelte';
   import ClashBuys from './dm/ClashBuys.svelte';
+  import RecorderTab from './dm/RecorderTab.svelte';
   let { arg }: { arg?: string } = $props();
   const ok = session.user?.role === 'dm';
   const SECTIONS: { h: string; tabs: [string, string][] }[] = [
@@ -31,7 +32,7 @@
     { h: 'Dünya', tabs: [['events', 'Harita olayları'], ['cal', 'Takvim'], ['news', 'Qorves Times'], ['radio', 'Radyo / müzik']] },
     { h: 'Harita', tabs: [['markers', 'İşaretler ve gemiler']] },
     { h: 'İletişim', tabs: [['notify', 'Bildirim'], ['npc', 'ghOS-Net']] },
-    { h: 'Masa', tabs: [['sess', 'Oturum'], ['gods', "God's Eye"], ['ship', 'Gemi']] },
+    { h: 'Masa', tabs: [['sess', 'Oturum'], ['rec', 'Discord Recorder'], ['gods', "God's Eye"], ['ship', 'Gemi']] },
     { h: 'Finans', tabs: [['wallet', 'Cüzdan'], ['dice', 'Zar akışı'], ['duel', 'Zar Düellosu'], ['clash', 'Crown Clash alımları']] },
     { h: 'Sızma', tabs: [['hack', 'ghOS-Key']] },
   ];
@@ -73,13 +74,14 @@
     {:else if tab === 'radio'}<RadioTab />
     {:else if tab === 'news'}<NewsTab />
     {:else if tab === 'hack'}<HackTab />
-    {:else if tab === 'clash'}<ClashBuys />{/if}
+    {:else if tab === 'clash'}<ClashBuys />
+    {:else if tab === 'rec'}<RecorderTab />{/if}
   </main>
 </div>
 {/if}
 <style>
   .dmp{display:grid;grid-template-columns:200px 1fr;height:100%;min-height:0}
-  nav{border-right:1px solid var(--line);display:flex;flex-direction:column;background:linear-gradient(180deg,rgba(255,42,85,.06),transparent 40%)}
+  nav{border-right:1px solid var(--line);display:flex;flex-direction:column;overflow-y:auto;min-height:0;scrollbar-width:thin;background:linear-gradient(180deg,rgba(255,42,85,.06),transparent 40%)}
   .br{padding:14px 14px 12px;font-size:13px;letter-spacing:.25em;color:var(--rd);border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:4px}.br small{font-size:10px;letter-spacing:.1em;color:var(--mut)}
   nav button{display:flex;align-items:center;background:none;border:0;border-left:2px solid transparent;color:var(--tx);text-align:left;padding:10px 14px;font:inherit;font-size:15px}
   nav button:hover{background:rgba(0,240,255,.06)}nav button.on{border-left-color:var(--rd);background:rgba(255,42,85,.1);color:#fff}

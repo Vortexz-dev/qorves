@@ -14,6 +14,7 @@
   import StartPanel from './StartPanel.svelte';
   import Window from './Window.svelte';
   import CoreShell from './CoreShell.svelte';
+  import { chronLink } from '../lib/chronlink.svelte';
   import { notes, loadNotes, createNote, updateNote, removeNote } from '../lib/notes.svelte';
   import { loadKb, resetKb } from '../lib/kb.svelte';
   import { ask } from '../lib/confirm.svelte';
@@ -130,6 +131,10 @@
   });
   onMount(() => {
     resetWM();
+    { // Discord duyurusundan derin bağlantı: ?app=chronicles&c=kampanya&s=N
+      const qp = new URLSearchParams(location.search);
+      if (qp.get('app') === 'chronicles') { chronLink.c = qp.get('c') ?? ''; chronLink.s = Number(qp.get('s')) || 0; ['app', 'c', 's'].forEach((k) => qp.delete(k)); history.replaceState(null, '', location.pathname + (qp.size ? '?' + qp : '') + location.hash); setTimeout(() => openApp('chronicles'), 900); }
+    }
     loadNotes(); loadItems();
     const stopP = startPresence(user);
     const stopS = watchSess();

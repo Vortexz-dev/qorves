@@ -6,7 +6,7 @@ function ensure() {
   if (ctx.state === 'suspended') ctx.resume();
   return ctx;
 }
-const CORE_AMB = new Set(['ghoskey', 'starmap', 'timeline', 'ship', 'persona', 'codex']);
+const CORE_AMB = new Set(['ghoskey', 'starmap', 'timeline', 'ship', 'persona', 'codex', 'chronicles']);
 const ambs: { kind: string; out: GainNode; vol: number }[] = [];
 let coreAmbPaused = false;
 function fadeGain(g: GainNode, to: number, sec = 0.18) {
@@ -96,9 +96,9 @@ export const sfx = {
 };
 
 /** Ortam sesi: prosedürel, alçak uğultu. Ana ses düğmesine bağlı; açılışta yavaşça gelir, kapanışta söner. */
-export function ambient(kind: 'codex' | 'starmap' | 'timeline' | 'ship' | 'persona' | 'ghoskey' | 'times'): () => void {
+export function ambient(kind: 'codex' | 'starmap' | 'timeline' | 'ship' | 'persona' | 'ghoskey' | 'times' | 'chronicles'): () => void {
   const c = ensure(); if (!master) return () => {};
-  const vol = kind === 'codex' ? 0.22 : kind === 'timeline' ? 0.2 : kind === 'ship' ? 0.24 : 0.26;
+  const vol = kind === 'chronicles' ? 0.2 : kind === 'codex' ? 0.22 : kind === 'timeline' ? 0.2 : kind === 'ship' ? 0.24 : 0.26;
   const out = c.createGain(), t0 = c.currentTime; out.gain.setValueAtTime(0.0001, t0);
   if (CORE_AMB.has(kind) && coreAmbPaused) { /* küçültülüyken başlarsa sessiz kalsın */ } else out.gain.exponentialRampToValueAtTime(vol, t0 + 3);
   out.connect(master); const rec = { kind, out, vol }; ambs.push(rec); const nodes: AudioScheduledSourceNode[] = [];
@@ -135,6 +135,15 @@ export function ambient(kind: 'codex' | 'starmap' | 'timeline' | 'ship' | 'perso
     const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 400; lp.Q.value = 1.4; lp.connect(out);
     osc(58, 'square', 0.08, lp); osc(116, 'sawtooth', 0.05, lp, 8); osc(174, 'triangle', 0.04, lp);
     const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2200; bp.Q.value = 2; bp.connect(out); noiseSrc(bp, 0.05); lfo(0.14, 800, bp.frequency);
+  } else if (kind === 'chronicles') { // hafıza arşivi: sıcak La minör pedi, bant hışırtısı, yavaş "wow" dalgalanması, uzak makara tıkırtısı
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 420; lp.Q.value = 0.8; lp.connect(out);
+    const wow = c.createGain(); wow.gain.value = 0.7; wow.connect(lp); lfo(0.031, 0.2, wow.gain);
+    const a1 = osc(55, 'triangle', 0.24, wow), a2 = osc(82.4, 'sine', 0.14, wow, 4), a3 = osc(130.8, 'triangle', 0.06, wow, -6); osc(164.8, 'sine', 0.035, wow, 7);
+    for (const x of [a1, a2, a3]) lfo(0.18, 6, x.o.detune); // bant oynaması
+    lfo(0.019, 140, lp.frequency);
+    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 3200; hp.connect(out); noiseSrc(hp, 0.028);
+    const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 700; bp.Q.value = 0.9; bp.connect(out); const rg = noiseSrc(bp, 0.0); lfo(0.55, 0.012, rg.gain);
+    const sh = osc(659.3, 'sine', 0.0, out); const tr = c.createGain(); tr.gain.value = 0.008; const tl = c.createOscillator(); tl.frequency.value = 0.06; tl.connect(tr).connect(sh.a.gain); tl.start(); nodes.push(tl);
   } else if (kind === 'times') { // haber odası: teleks, uzak kalabalık
     const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 320; lp.connect(out);
     osc(65.4, 'triangle', 0.2, lp); osc(98, 'sine', 0.1, lp, 3);
