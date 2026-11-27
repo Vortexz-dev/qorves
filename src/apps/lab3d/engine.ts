@@ -55,7 +55,7 @@ export class HangarScene {
     this.quality = opts.quality;
     const r = (this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false }));
     r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1;
-    r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; r.setClearColor('#000000');
+    r.info.autoReset = false; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; r.setClearColor('#000000');
     r.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;outline:none'; r.domElement.tabIndex = 0; host.appendChild(r.domElement);
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.08, 6000); this.camera.rotation.order = 'YXZ';
     this.pmrem = new THREE.PMREMGenerator(r); const room = new RoomEnvironment(); this.envTex = this.pmrem.fromScene(room, 0.04).texture; room.traverse((o) => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); if (m.material) (m.material as THREE.Material).dispose(); });
@@ -71,7 +71,7 @@ export class HangarScene {
     this.key.shadow.bias = -0.0003; this.key.shadow.normalBias = 0.04; this.key.shadow.camera.near = 6; this.key.shadow.camera.far = 50; this.scene.add(this.key, this.key.target);
     for (const s of [-1, 1]) { const f = new THREE.SpotLight('#9fc4ff', 380, 60, 0.6, 0.9, 2); f.position.set(s * 24, 13, s * 6); f.target.position.set(0, 3, 0); this.scene.add(f, f.target); this.fills.push(f); }
     for (const s of [-1, 1]) { const a = new THREE.SpotLight('#ff2020', 0, 55, 0.35, 0.5, 1.6); a.position.set(s * (HW - 1), 11.5, -10); a.target.position.set(0, 0, -10); this.scene.add(a, a.target); this.alarms.push(a); }
-    this.rim = new THREE.DirectionalLight('#8fb4ff', 1.4); this.rim.position.set(-30, 20, ZF - 40); this.rim.target.position.set(0, 2, 0); this.scene.add(this.rim, this.rim.target);
+    this.rim = new THREE.DirectionalLight('#8fb4ff', 1.4); this.rim.position.set(-20, 115, ZF - 40); // yüksek açı: parlak güvertede göz hizasında 'güneş parlaması' oluşmasın this.rim.target.position.set(0, 2, 0); this.scene.add(this.rim, this.rim.target);
     // toz
     const N = 2600, pos = new Float32Array(N * 3), rnd = new Float32Array(N); for (let i = 0; i < N; i++) { pos[i * 3] = (Math.random() - 0.5) * (HW * 2 - 4); pos[i * 3 + 1] = 0.4 + Math.random() * 22; pos[i * 3 + 2] = ZF + 4 + Math.random() * (ZB - ZF - 6); rnd[i] = Math.random(); }
     const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); dg.setAttribute('aR', new THREE.BufferAttribute(rnd, 1));
@@ -100,7 +100,7 @@ export class HangarScene {
     if (this.cur) this.applyMood(0, true);
   }
   private buildHolo() {
-    const h = new THREE.Group(), cy = holoMat('#33e6ff'), am = holoMat('#ffb347'); cy.uniforms.uI.value = 0.32; am.uniforms.uI.value = 0.22; this.holoMats = [cy, am];
+    const h = new THREE.Group(), cy = holoMat('#33e6ff'), am = holoMat('#ffb347'); cy.uniforms.uI.value = 0.6; am.uniforms.uI.value = 0.4; this.holoMats = [cy, am];
     this.kervan.group.traverse((o) => { const m = o as THREE.Mesh; if (!m.isMesh || (m.material as THREE.Material).transparent) return; const c = new THREE.Mesh(m.geometry, (m.material as THREE.MeshBasicMaterial).isMeshBasicMaterial ? am : cy); m.updateWorldMatrix(true, false); c.applyMatrix4(m.matrixWorld.clone().premultiply(new THREE.Matrix4().makeTranslation(-this.kervan.group.position.x, -this.kervan.group.position.y, -this.kervan.group.position.z))); h.add(c); });
     const bb = new THREE.Box3().setFromObject(h), sz = bb.getSize(new THREE.Vector3()), ctr = bb.getCenter(new THREE.Vector3()), s = 4.6 / Math.max(sz.z, 20); h.scale.setScalar(s); h.position.set(-ctr.x * s, -bb.min.y * s, -ctr.z * s); const pivot = new THREE.Group(); pivot.add(h);
     pivot.position.set(this.hangar.projector.x, 2.0, this.hangar.projector.z); pivot.userData.inner = h; this.holo = pivot; this.scene.add(pivot);
@@ -236,7 +236,7 @@ export class HangarScene {
     // kalkış hazırlığında hafif titreşim
     const power = this.cur.engine as number; if (power > 0.6 && this.mode === 'walk') { const j = (power - 0.6) * 0.012; this.camera.position.x += (Math.random() - 0.5) * j; this.camera.position.y += (Math.random() - 0.5) * j; }
     this.hotspots();
-    this.composer.render(dt);
+    this.renderer.info.reset(); this.composer.render(dt);
     this.fpsN++; this.fpsT += dt; if (this.fpsT >= 0.5) { const i = this.renderer.info.render; this.hooks.stats(Math.round(this.fpsN / this.fpsT), i.calls, i.triangles); this.fpsN = 0; this.fpsT = 0; }
   };
   private walk(dt: number) {

@@ -105,7 +105,7 @@ export function dustMat() {
 /** Hologram (fresnel + tarama çizgisi), ShipHolo ile aynı dil. */
 export function holoMat(col: THREE.ColorRepresentation) {
   return new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false,
+    transparent: true, depthWrite: true, blending: THREE.AdditiveBlending, side: THREE.FrontSide, toneMapped: false,
     uniforms: { uTime: { value: 0 }, uCol: { value: new THREE.Color(col) }, uI: { value: 1 } },
     vertexShader: `varying vec3 vN; varying vec3 vV; varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; vN = normalize(mat3(modelMatrix) * normal); vV = normalize(cameraPosition - w.xyz); gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: `uniform float uTime; uniform vec3 uCol; uniform float uI; varying vec3 vN; varying vec3 vV; varying vec3 vW;
