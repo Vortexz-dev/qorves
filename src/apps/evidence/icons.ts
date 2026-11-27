@@ -1,0 +1,27 @@
+/** RedThread çizgi simgeleri (yazı tipine bağlı kalmasın diye SVG). */
+const s = (d: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+export const IC: Record<string, string> = {
+  note: s('<path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4M8 11h8M8 15h8M8 19h5"/>'),
+  person: s('<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.5 4.2-7 8-7s7 2.5 8 7"/>'),
+  evidence: s('<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M8 8h8M8 12h5"/><circle cx="15" cy="16" r="2.4"/><path d="m16.8 17.8 2 2"/>'),
+  image: s('<rect x="3" y="4" width="18" height="16" rx="1"/><circle cx="9" cy="10" r="2"/><path d="m3 18 6-5 4 3 3-2 5 4"/>'),
+  sticky: s('<path d="M4 4h16v10l-6 6H4z"/><path d="M14 20v-6h6"/>'),
+  zone: s('<rect x="3" y="5" width="18" height="15" stroke-dasharray="3 2.5"/><path d="M3 9h8"/>'),
+  undo: s('<path d="M9 7 4 12l5 5"/><path d="M4 12h11a5 5 0 0 1 0 10h-3"/>'),
+  redo: s('<path d="m15 7 5 5-5 5"/><path d="M20 12H9a5 5 0 0 0 0 10h3"/>'),
+  search: s('<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>'),
+  export: s('<path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 19h16"/>'),
+  help: s('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/>'),
+  fit: s('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'),
+  edit: s('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m14 6 4 4"/>'),
+  link: s('<circle cx="6" cy="6" r="2"/><circle cx="18" cy="18" r="2"/><path d="M7.5 7.5c4 1 7 4 9 9"/>'),
+  copy: s('<rect x="8" y="8" width="12" height="12" rx="1"/><path d="M4 16V4h12"/>'),
+  lock: s('<rect x="5" y="11" width="14" height="10" rx="1"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'),
+  fold: s('<path d="M4 7h16M4 12h16M4 17h10"/>'),
+  up: s('<path d="M12 19V5M6 11l6-6 6 6"/>'),
+  down: s('<path d="M12 5v14M6 13l6 6 6-6"/>'),
+  trash: s('<path d="M4 7h16M10 7V4h4v3M6 7l1 14h10l1-14"/>'),
+  check: s('<path d="m5 12 5 5 9-10"/>'),
+  expand: s('<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>'),
+  upload: s('<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 20h16"/>'),
+};

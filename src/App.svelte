@@ -7,6 +7,7 @@
   import Login from './boot/Login.svelte';
   import Register from './boot/Register.svelte';
   import Desktop from './desktop/Desktop.svelte';
+  import BattleTracker from './apps/gods/battle/BattleTracker.svelte';
   import TagPopup from './ui/TagPopup.svelte';
   import ConfirmHost from './ui/ConfirmHost.svelte';
   import Lightbox from './ui/Lightbox.svelte';
@@ -22,6 +23,7 @@
     <Register />
   {:else if session.stage === 'desktop' && session.user}
     <Desktop />
+    <BattleTracker />
     <TagPopup />
   {/if}
   <Lightbox />

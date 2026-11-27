@@ -343,6 +343,18 @@ service cloud.firestore {
         && request.resource.data.kind in ['note', 'shot', 'ping'] && request.resource.data.keys().hasOnly(['id', 'uid', 'name', 'kind', 'title', 'body', 'sid', 'scene', 'src', 'thumb', 'at'])
         && (!('body' in request.resource.data) || request.resource.data.body.size() <= 20000) && (!('thumb' in request.resource.data) || request.resource.data.thumb.size() < 120000);
     }
+    // Battle Tracker: dm = full state (hidden units) → DM only; live = player projection → all signed-in.
+    match /ge_bat/{id} {
+      allow read: if isDM() || (id == 'live' && signedIn());
+      allow write: if isDM();
+    }
+    // Player → DM actions (initiative result / end turn). One doc per player, only their own.
+    match /ge_bat_act/{uid} {
+      allow read: if isMe(uid) || isDM();
+      allow create, update: if isMe(uid) && request.resource.data.uid == uid
+        && request.resource.data.keys().hasOnly(['uid', 'bid', 'init', 'nat', 'roll', 'iat', 'end', 'at']);
+      allow delete: if isMe(uid) || isDM();
+    }
     // ---------- Gemi (Docked & Loaded): tek ortak doküman, herkes düzenler (sürüm sayacı + işlem), DM her şeyi ----------
     match /ship/{id} {
       allow read: if signedIn();
@@ -574,6 +586,60 @@ service cloud.firestore {
       }
     }
 
+    // RedThread — ortak kanıt panosu. Giriş yapmış herkes okur/yazar (ortak pano). Her kart/ip ayrı doküman.
+    function rtCardOk(d) {
+      return d.keys().hasOnly(['id', 't', 'x', 'y', 'w', 'h', 'z', 'col', 'title', 'body', 'role', 'status', 'ref', 'src', 'ver', 'img', 'tags', 'lock', 'fold', 'by', 'byName', 'at', 'upd'])
+        && d.keys().hasAll(['id', 't', 'x', 'y', 'w', 'h', 'col', 'title', 'body', 'by', 'at'])
+        && d.t in ['note', 'person', 'evidence', 'image', 'zone', 'sticky']
+        && d.x is number && d.y is number && d.w is number && d.h is number && d.w > 0 && d.w <= 8000 && d.h > 0 && d.h <= 8000
+        && d.col in ['red', 'cyan', 'amber', 'emerald', 'violet', 'white']
+        && d.title is string && d.title.size() <= 120 && d.body is string && d.body.size() <= 4000
+        && (!('role' in d) || (d.role is string && d.role.size() <= 80))
+        && (!('ref' in d) || (d.ref is string && d.ref.size() <= 40))
+        && (!('src' in d) || (d.src is string && d.src.size() <= 40))
+        && (!('status' in d) || d.status in ['suspect', 'ally', 'missing', 'target', 'dead', 'unknown'])
+        && (!('img' in d) || (d.img is string && d.img.size() <= 2048))
+        && (!('tags' in d) || (d.tags is list && d.tags.size() <= 8))
+        && (!('byName' in d) || (d.byName is string && d.byName.size() <= 48));
+    }
+    function rtLinkOk(d) {
+      return d.keys().hasOnly(['id', 'a', 'b', 'col', 'style', 'curve', 'label', 'arrow', 'by', 'at', 'upd'])
+        && d.a is string && d.b is string && d.a != d.b
+        && d.col in ['red', 'cyan', 'amber', 'emerald', 'violet', 'white'] && d.style in ['solid', 'dashed', 'dotted']
+        && d.label is string && d.label.size() <= 60 && d.curve is bool && d.arrow is bool;
+    }
+    match /evidenceBoards/{bid} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.by == request.auth.uid
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60;
+      allow update: if signedIn() && request.resource.data.by == resource.data.by
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 60;
+      allow delete: if bid != 'main' && (isDM() || (signedIn() && resource.data.by == request.auth.uid));
+      match /cards/{cid} {
+        allow read: if signedIn();
+        allow create, update: if signedIn() && request.resource.data.id == cid && rtCardOk(request.resource.data);
+        allow delete: if signedIn();
+      }
+      match /links/{lid} {
+        allow read: if signedIn();
+        allow create, update: if signedIn() && request.resource.data.id == lid && rtLinkOk(request.resource.data);
+        allow delete: if signedIn();
+      }
+      // Sıkıştırılmış görsel (webp/jpeg veri adresi, ≤ 600k karakter; istemci sıkıştırır). Değiştirilemez, yalnız eklenir/silinir.
+      match /blobs/{id} {
+        allow read: if signedIn();
+        allow create: if signedIn() && request.resource.data.keys().hasOnly(['d', 'by', 'at']) && request.resource.data.by == request.auth.uid
+          && request.resource.data.d is string && request.resource.data.d.size() < 750000;
+        allow update: if false;
+        allow delete: if signedIn();
+      }
+      // Kim bakıyor / düzenliyor (40 sn'de bir nabız). Pano silinirken temizlenebilsin diye silme herkese açık.
+      match /pres/{uid} {
+        allow read: if signedIn();
+        allow create, update: if isMe(uid) && request.resource.data.keys().hasOnly(['uid', 'name', 'col', 'last', 'edit']) && request.resource.data.uid == uid;
+        allow delete: if signedIn();
+      }
+    }
     match /config/{id} {
       allow read: if signedIn();
       allow write: if isDM();

@@ -18,6 +18,8 @@
   import { watchRulers, DEF_PPM, ppmOf, type Ruler } from '../../lib/gods';
   import { drawRulers, RUL_STALE } from './render';
   const DMPanel = import('../DMPanel.svelte');
+  import BattleConsole from './battle/Console.svelte';
+  import { bat } from './battle/store.svelte';
   const me = session.user!;
   type Tool = 'sel' | 'pan' | 'brush' | 'text' | 'ping' | 'ruler';
   let scenes = $state<Scene[]>([]), sid = $state(localStorage.getItem('qv.ge.sid') ?? ''), sc = $state<Scene | null>(null);
@@ -291,13 +293,18 @@
     <span class="sep"></span>
     <button class:on={dice} onclick={() => { dice = !dice; sfx.click(); }} title="Zar at (Discord'a ve sohbete düşer)" aria-label="Zar"><svg viewBox="0 0 24 24"><path d="M12 2 21 7v10l-9 5-9-5V7zM12 12 21 7M12 12 3 7M12 12v10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button>
     <button class:on={dmp} onclick={() => { dmp = !dmp; sfx.click(); }} title="DM Paneli (God's Eye üstünde)" aria-label="DM Paneli"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9 8 11 4.6-2 8-6 8-11V5z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9 12h6M12 9v6" stroke="currentColor" stroke-width="1.4"/></svg></button>
+    <button class="bat" class:on={bat.console} class:live={!!bat.dm && bat.dm.phase !== 'draft'} onclick={() => { bat.console = !bat.console; sfx.click(); }} title="Savaş Konsolu: savaş başlat, inisiyatif, tur ve efektler" aria-label="Savaş Konsolu"><svg viewBox="0 0 24 24"><path d="M4 20 15 9M15 9l2-5 3 3-5 2M9 4l11 11M4 4l5 0 0 5M20 20l-3-1-1-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg></button>
   </div>
   {#if msg}<div class="msg mono">{msg}</div>{/if}
   <Chat />
   {#if dice}<FloatWin title="ZAR ATICI" id="dice" w={700} h={500} onclose={() => (dice = false)}><Dice compact onrolled={(r) => postRoll(r, true, 'DM')} /></FloatWin>{/if}
+  {#if bat.console}<FloatWin title="SAVAŞ KONSOLU" id="bat" w={Math.min(1240, innerWidth - 60)} h={Math.min(760, innerHeight - 110)} onclose={() => (bat.console = false)}><BattleConsole /></FloatWin>{/if}
   {#if dmp}<FloatWin title="DM PANELİ" id="dmp" w={Math.min(1180, innerWidth - 80)} h={Math.min(720, innerHeight - 120)} onclose={() => (dmp = false)}>{#await DMPanel then m}<m.default />{/await}</FloatWin>{/if}
 </div>
 <style>
+  .tools .bat{position:relative}
+  .tools .bat.live{color:var(--rd);box-shadow:inset 0 0 0 1px rgba(255,42,85,.55)}
+  .tools .bat.live::after{content:"";position:absolute;right:3px;top:3px;width:5px;height:5px;border-radius:50%;background:var(--rd);box-shadow:0 0 6px var(--rd)}
   .dm{position:absolute;inset:46px 0 0 0;overflow:hidden;background:#07090e}
   canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
   canvas.pan,canvas.ping{cursor:grab}canvas.brush{cursor:crosshair}canvas.text{cursor:text}canvas.ruler{cursor:crosshair}.ppm{display:flex;align-items:center;gap:4px;font-size:10.5px;color:var(--cy);padding:0 4px}.ppm input{width:54px;background:rgba(0,240,255,.06);border:1px solid rgba(0,240,255,.4);color:var(--tx,#e8f1f7);font:inherit;padding:2px 4px}canvas.ping{cursor:crosshair}
