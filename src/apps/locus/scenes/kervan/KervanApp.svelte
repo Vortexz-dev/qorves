@@ -1,37 +1,39 @@
 <script lang="ts">
-  // LOCUS · Demir Kervan kokpiti (M2): pişmiş ışıklı, yürünebilir kokpit + uzun burun + uzay manzarası. Ekranlar canlı gemi kaydından beslenir.
+  // LOCUS · Demir Kervan gemi içi (M3): iki güverte, oda oda pişmiş ışık, kayar kapılar, efektler. Ekranlar canlı gemi kaydından beslenir.
   import { onMount } from 'svelte';
-  import { CockpitScene, type SeatInfo } from './engine';
-  import { KMOODS, KMOOD_ORDER, type KMood } from './moods';
-  import type { ScreenData } from './screens';
+  import { ShipScene, type Prompt } from './ship/engine';
+  import { SMOODS, SMOOD_ORDER, type SMood } from './ship/moods';
+  import type { ShipData } from './ship/screens';
   import { watchShip } from '../../../../ship/live';
   import { stats, part, BRAND, chassisOf, startDoc, type ShipDoc, type Engine, type Core } from '../../../../ship/sys';
   import { wm } from '../../../../desktop/wm.svelte';
 
-  let host: HTMLDivElement; let scene: CockpitScene | null = null;
+  let host: HTMLDivElement; let scene: ShipScene | null = null;
   let ready = $state(false), prog = $state(0), label = $state('BAŞLATILIYOR'), fail = $state('');
   let fps = $state(0), calls = $state(0), tris = $state(0), locked = $state(false), hud = $state(true), help = $state(true);
-  let mood = $state<KMood>('park'), seat = $state<SeatInfo>({ near: '', seated: '' });
+  let mood = $state<SMood>('park'), prompt = $state<Prompt>({ key: '', text: '' }), room = $state(''), toast = $state('');
   const qStore = localStorage.getItem('qv.locus.q'); let quality = $state<'auto' | 'high' | 'low'>(qStore === 'high' || qStore === 'low' ? qStore : 'auto');
   const brand = (id: string) => (BRAND[id] ?? id).replace(/\s*\(.*\)\s*/, '');
   const fmt = (n: number) => n.toLocaleString('tr-TR');
-  function toData(d: ShipDoc): Partial<ScreenData> {
+  function toData(d: ShipDoc): Partial<ShipData> {
     let st; try { st = stats(d); } catch { return {}; }
     const eng = part(d.engine) as Engine | null, core = part(d.core) as Core | null, ch = chassisOf(d);
     return { name: d.name || 'Demir Kervan', chassis: `${ch?.name ?? 'T1 Outrider'}`, engine: eng ? `${brand(eng.brand)} ${eng.model}` : d.engine, core: core ? `${brand(core.brand)} ${core.model}` : d.core,
       armor: st.armor, shield: st.shield, thrust: st.thrust, powerDraw: st.powerDraw, powerOutput: st.powerOutput, skarnit: st.skarnit, skarnitMax: st.skarnitMax, mass: st.mass, maxMass: st.maxMass, cargoUsed: st.cargoUsed, cargoCap: st.cargoCap, warnings: st.warnings };
   }
-  const base: ScreenData = { name: 'Demir Kervan', chassis: 'T1 Outrider', engine: 'Anvilheart Twin', core: 'Emberhold', armor: 0, shield: 0, thrust: 0, powerDraw: 0, powerOutput: 1, skarnit: 0, skarnitMax: 1, mass: 0, maxMass: 1, cargoUsed: 0, cargoCap: 1, warnings: [], mood: 'park', moodLabel: KMOODS.park.label, t: 0 };
+  const base: ShipData = { name: 'Demir Kervan', chassis: 'T1 Outrider', engine: 'Anvilheart Twin', core: 'Emberhold', armor: 0, shield: 0, thrust: 0, powerDraw: 0, powerOutput: 1, skarnit: 0, skarnitMax: 1, mass: 0, maxMass: 1, cargoUsed: 0, cargoCap: 1, warnings: [], mood: 'park', moodLabel: SMOODS.park.label, t: 0, doors: {}, room: '' };
 
   onMount(() => {
-    const data: ScreenData = { ...base, ...toData(startDoc()) };
+    const data: ShipData = { ...base, doors: {}, ...toData(startDoc()) };
     try {
-      scene = new CockpitScene(host, {
+      scene = new ShipScene(host, {
         progress: (p, l) => { prog = p; label = l; },
         ready: () => (ready = true),
         stats: (f, c, t) => { fps = f; calls = c; tris = t; },
         lock: (on) => { locked = on; if (on) help = false; },
-        seat: (s) => (seat = s),
+        prompt: (p) => (prompt = p),
+        room: (n) => (room = n),
+        deck: (l) => { toast = l; setTimeout(() => (toast = ''), 2600); },
         error: (m) => (fail = m),
       }, { quality, data });
     } catch (e) { fail = String((e as Error)?.message ?? e); }
@@ -41,47 +43,46 @@
       const t = e.target as HTMLElement; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
       if (e.key === 'Escape') { if (scene && (scene.locked || performance.now() - scene.lastUnlock < 600)) { e.stopImmediatePropagation(); } return; }
       if (e.code === 'KeyH') hud = !hud;
-      else if (/^Digit[1-4]$/.test(e.code)) setMood(KMOOD_ORDER[Number(e.code.slice(5)) - 1]);
+      else if (/^Digit[1-4]$/.test(e.code)) setMood(SMOOD_ORDER[Number(e.code.slice(5)) - 1]);
     };
     addEventListener('keydown', key, true);
     return () => { removeEventListener('keydown', key, true); stop(); scene?.dispose(); scene = null; };
   });
   $effect(() => { const m = wm.coreMin; scene?.pauseExt(!!m); });
-  function setMood(m: KMood) { mood = m; scene?.setMood(m); }
+  function setMood(m: SMood) { mood = m; scene?.setMood(m); }
   function setQ(q: 'auto' | 'high' | 'low') { quality = q; localStorage.setItem('qv.locus.q', q); scene?.setQuality(q); }
-  const seatName = (s: string) => (s === 'driver' ? 'SÜRÜCÜ KOLTUĞU' : 'YARDIMCI KOLTUK');
-  const accent = $derived(KMOODS[mood].accent);
+  const accent = $derived(SMOODS[mood].accent);
 </script>
 
 <div class="kv" style={`--ac:${accent}`} data-kervan={ready ? 'ready' : 'loading'}>
   <div class="gl" bind:this={host}></div>
 
   {#if fail}
-    <div class="load"><b>Kokpit açılamadı</b><span class="mono">{fail.slice(0, 180)}</span><small>Tarayıcıda donanım hızlandırma (WebGL 2) açık olmalı.</small></div>
+    <div class="load"><b>Gemi açılamadı</b><span class="mono">{fail.slice(0, 180)}</span><small>Tarayıcıda donanım hızlandırma (WebGL 2) açık olmalı.</small></div>
   {:else if !ready}
     <div class="load">
-      <div class="k mono">DEMİR KERVAN · KOKPİT</div>
+      <div class="k mono">DEMİR KERVAN · GEMİ İÇİ</div>
       <div class="bar"><i style={`width:${Math.round(prog * 100)}%`}></i></div>
       <div class="l mono"><span>{label}</span><span>%{Math.round(prog * 100)}</span></div>
     </div>
   {/if}
 
   {#if ready && hud}
-    {#if !seat.seated}<div class="cross"></div>{/if}
+    {#if !prompt.text || prompt.text !== 'KALK'}<div class="cross"></div>{/if}
     <header class="tl">
       <h1>Demir Kervan</h1>
-      <div class="sub mono">KOKPİT · T1 OUTRIDER · {KMOODS[mood].hint}</div>
+      <div class="sub mono">{room.toLocaleUpperCase('tr-TR') || 'GEMİ'} · T1 OUTRIDER · {SMOODS[mood].hint}</div>
     </header>
     <aside class="tr mono">
-      <div class="perf"><b class:warn={fps < 45}>{fps}</b><span>FPS</span><em>{calls} çağrı · {fmt(Math.round(tris / 1000))}k üçgen</em></div>
+      <div class="perf"><b class:warn={fps < 40}>{fps}</b><span>FPS</span><em>{calls} çağrı · {fmt(Math.round(tris / 1000))}k üçgen</em></div>
       <div class="seg">{#each [['auto', 'Oto'], ['high', 'Yüksek'], ['low', 'Düşük']] as [q, l] (q)}<button class:on={quality === q} onclick={() => setQ(q as 'auto' | 'high' | 'low')}>{l}</button>{/each}</div>
     </aside>
-    {#if seat.near && !seat.seated}<div class="prompt mono"><kbd>F</kbd> {seatName(seat.near)} · OTUR</div>{/if}
-    {#if seat.seated}<div class="prompt mono"><kbd>F</kbd> KALK · {seatName(seat.seated)}</div>{/if}
+    {#if prompt.text}<div class="prompt mono"><kbd>{prompt.key}</kbd> {prompt.text}</div>{/if}
+    {#if toast}<div class="toast mono">{toast}</div>{/if}
     <nav class="moods">
-      {#each KMOOD_ORDER as m, i (m)}<button class:on={mood === m} style={`--mc:${KMOODS[m].accent}`} onclick={() => setMood(m)}><i></i><span>{KMOODS[m].label}</span><kbd class="mono">{i + 1}</kbd></button>{/each}
+      {#each SMOOD_ORDER as m, i (m)}<button class:on={mood === m} style={`--mc:${SMOODS[m].accent}`} onclick={() => setMood(m)}><i></i><span>{SMOODS[m].label}</span><kbd class="mono">{i + 1}</kbd></button>{/each}
     </nav>
-    <div class="keys mono"><span><kbd>W A S D</kbd> yürü</span><span><kbd>Shift</kbd> koş</span><span><kbd>Fare</kbd> bak</span><span><kbd>F</kbd> otur / kalk</span><span><kbd>1–4</kbd> mod</span><span><kbd>H</kbd> arayüz</span></div>
+    <div class="keys mono"><span><kbd>W A S D</kbd> yürü</span><span><kbd>Shift</kbd> koş</span><span><kbd>Fare</kbd> bak</span><span><kbd>Sağ tık</kbd> yakınlaş</span><span><kbd>F</kbd> etkileşim</span><span><kbd>B</kbd> kepenkler</span><span><kbd>1–4</kbd> mod</span><span><kbd>H</kbd> arayüz</span></div>
     {#if !locked && help}<div class="hint mono">Tıkla: fareyi kilitle (ESC bırakır) · Basılı tutup sürükle: serbest bakış</div>{/if}
   {/if}
   {#if ready && !hud}<div class="hint mono dim">H · arayüzü geri getir</div>{/if}
@@ -105,13 +106,14 @@
   .seg{display:flex;border:1px solid rgba(236,232,222,.18);background:rgba(11,12,14,.55)}
   .seg button{font:inherit;font-size:10px;letter-spacing:.08em;color:#a8a49a;background:none;border:0;padding:5px 9px;cursor:pointer}.seg button.on{color:#0b0c0e;background:#ece8de}
   .prompt{position:absolute;left:50%;top:calc(50% + 34px);transform:translateX(-50%);font-size:11px;letter-spacing:.16em;color:#ece8de;background:rgba(11,12,14,.6);border:1px solid rgba(236,232,222,.2);padding:6px 10px;pointer-events:none;white-space:nowrap}
+  .toast{position:absolute;left:50%;top:64px;transform:translateX(-50%);font-size:10.5px;letter-spacing:.14em;color:var(--ac);background:rgba(11,12,14,.6);padding:6px 10px;pointer-events:none}
   kbd{font-family:inherit;font-size:10px;border:1px solid rgba(236,232,222,.35);padding:1px 5px;margin-right:4px;color:#ece8de}
   .moods{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:6px}
   .moods button{display:flex;align-items:center;gap:7px;font:inherit;font-size:11px;color:#d8d4ca;background:rgba(11,12,14,.6);border:1px solid rgba(236,232,222,.14);padding:7px 10px;cursor:pointer}
   .moods button i{width:7px;height:7px;border-radius:50%;background:var(--mc);opacity:.55}
   .moods button.on{border-color:var(--mc);color:#fff}.moods button.on i{opacity:1;box-shadow:0 0 8px var(--mc)}
   .moods kbd{margin:0 0 0 2px;opacity:.6}
-  .keys{position:absolute;left:18px;bottom:18px;display:flex;flex-wrap:wrap;gap:4px 12px;font-size:10px;color:#a8a49a;max-width:300px;text-shadow:0 1px 6px #000}
+  .keys{position:absolute;left:18px;bottom:18px;display:flex;flex-wrap:wrap;gap:4px 12px;font-size:10px;color:#a8a49a;max-width:320px;text-shadow:0 1px 6px #000}
   .hint{position:absolute;left:50%;top:64px;transform:translateX(-50%);font-size:10.5px;letter-spacing:.08em;color:#d8d4ca;background:rgba(11,12,14,.55);padding:6px 10px;pointer-events:none}.hint.dim{opacity:.6;top:auto;bottom:14px}
   @media (max-width:900px){.keys{display:none}.moods button span{display:none}}
 </style>

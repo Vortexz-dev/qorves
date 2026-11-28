@@ -6,6 +6,7 @@ import { sfxBus } from '../../../../lib/sfx';
 
 export class CockpitAudio {
   private c: AudioContext | null = null; private out: GainNode | null = null; private nodes: AudioScheduledSourceNode[] = []; private timers: number[] = [];
+  private roomG!: GainNode; private roomF!: BiquadFilterNode; private roomO!: OscillatorNode; private room = '';
   private noise!: AudioBuffer; private engG!: GainNode; private engF!: BiquadFilterNode; private eng!: OscillatorNode; private alarmT = 0; private dead = false; private mood = 'park';
   constructor() {
     try { const b = sfxBus(); if (!b.out) return; this.c = b.c; this.out = b.c.createGain(); this.out.gain.value = 0.0001; this.out.connect(b.out); } catch { return; }
@@ -22,6 +23,9 @@ export class CockpitAudio {
     // engine warm-up (launch mood)
     this.engF = c.createBiquadFilter(); this.engF.type = 'lowpass'; this.engF.frequency.value = 160; this.engG = c.createGain(); this.engG.gain.value = 0; this.engF.connect(this.engG).connect(out);
     this.eng = osc(48, 'sawtooth', 0.5, this.engF); osc(96.4, 'square', 0.06, this.engF);
+    // per-room bed: engine/core rooms add a heavier machine drone + slow throb
+    this.roomF = c.createBiquadFilter(); this.roomF.type = 'lowpass'; this.roomF.frequency.value = 180; this.roomG = c.createGain(); this.roomG.gain.value = 0; this.roomF.connect(this.roomG).connect(out);
+    this.roomO = osc(55, 'sawtooth', 0.4, this.roomF); osc(82.5, 'triangle', 0.15, this.roomF);
     const sched = () => { if (this.dead) return; this.event(); this.timers.push(window.setTimeout(sched, 3500 + Math.random() * 7000)); };
     this.timers.push(window.setTimeout(sched, 2500));
   }
@@ -38,7 +42,22 @@ export class CockpitAudio {
     if (r < 0.4) { this.burst(2400 + Math.random() * 1500, 9, 0.05, 0.12); this.burst(1800, 12, 0.04, 0.08, 0.07); } // relay clicks
     else if (r < 0.75) { this.burst(320 + Math.random() * 200, 14, 0.6, 0.09); } // hull creak
     else { this.ping(1320, 0.18, 0.025); this.ping(1760, 0.22, 0.02, 'sine', 0.12); } // console chirp
+    if (this.room === 'wc' && Math.random() < 0.7) { this.drip(); setTimeout(() => this.drip(), 700 + Math.random() * 900); }
   }
+  setRoom(preset: string) {
+    if (preset === this.room || !this.c) return; this.room = preset; const t = this.c.currentTime;
+    const lvl: Record<string, [number, number, number]> = { engine: [0.22, 420, 48], core: [0.16, 260, 41], hold: [0.05, 160, 55], corridor_l: [0.09, 220, 52], vest: [0.06, 200, 55], cockpit: [0.0, 160, 55], living: [0.0, 160, 55], sleep: [0.0, 120, 55], wc: [0.02, 140, 60], suit: [0.03, 160, 55], corridor_u: [0.02, 160, 55] };
+    const [g, f, hz] = lvl[preset] ?? [0.02, 160, 55];
+    this.roomG.gain.setTargetAtTime(g, t, 0.6); this.roomF.frequency.setTargetAtTime(f, t, 0.6); this.roomO.frequency.setTargetAtTime(hz, t, 0.8);
+  }
+  door(open: boolean, heavy = false) {
+    this.burst(heavy ? 420 : 700, 1.2, heavy ? 0.9 : 0.55, heavy ? 0.16 : 0.12); this.burst(open ? 1800 : 1200, 2, 0.35, 0.05, 0.05);
+    this.burst(110, 2.5, 0.14, heavy ? 0.3 : 0.18, open ? 0.5 : 0.45); this.ping(open ? 880 : 660, 0.08, 0.025, 'triangle');
+  }
+  steam(g = 1) { this.burst(3400, 0.6, 1.4, 0.09 * g); this.burst(900, 0.8, 1.0, 0.05 * g, 0.05); }
+  drip() { this.ping(1900 + Math.random() * 600, 0.06, 0.03); }
+  hatch() { this.burst(260, 3, 0.6, 0.25); this.burst(90, 4, 0.3, 0.3, 0.55); }
+  click() { this.burst(2600, 8, 0.03, 0.12); }
   step(run: boolean) { this.burst(run ? 160 : 140, 1.6, 0.09, run ? 0.32 : 0.24); this.burst(3200, 4, 0.025, 0.05, 0.005); }
   seat(down: boolean) { this.burst(down ? 220 : 300, 3, 0.25, 0.2); this.burst(900, 6, 0.08, 0.06, 0.05); }
   ui() { this.ping(1100, 0.08, 0.04, 'triangle'); }

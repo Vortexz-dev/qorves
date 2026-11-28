@@ -1,0 +1,482 @@
+/*
+ * Demir Kervan gemi içi (M3): iki güverte, oda oda pişmiş 4 kanallı ışık haritası + katmanlı PBR (aşınma/kir), oda başına
+ * yansıma haritası, kayar kapılar, yürüme ızgarasıyla merdivenli yürüyüş, efektler, oda sesleri. Güverteler kademeli yüklenir.
+ */
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { Sanitize } from '../../hangar/shaders';
+import { makeSky, makePlanet, makeRocks, rockMaterial, type RockField } from '../sky';
+import { CockpitAudio } from '../audio';
+import { MatLib, newRoomU, type RoomU } from './materials';
+import { Nav } from './nav';
+import { ScreenSys, type ShipData } from './screens';
+import { Steam, Dust, makeCone, makeFlow, makeHolo } from './fx';
+import { SMOODS, type SMood } from './moods';
+import { b2t, type Manifest, type DoorDef, type InteractDef, type V3, type Grp } from './types';
+
+export type Quality = 'high' | 'low';
+export interface Hooks { progress(p: number, label: string): void; ready(): void; stats(fps: number, calls: number, tris: number): void; lock(on: boolean): void; prompt(p: Prompt): void; room(name: string): void; error(msg: string): void; deck(label: string): void }
+export interface Prompt { key: string; text: string }
+const BASE = import.meta.env.BASE_URL + 'locus/';
+const DIR = 'kervan2/';
+const Grade = {
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uVig: { value: 0.34 }, uGrain: { value: 0.018 }, uCA: { value: 0.0007 } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime; uniform float uVig; uniform float uGrain; uniform float uCA; varying vec2 vUv;
+  float h(vec2 p){ vec2 q = p + floor(uTime * 24.0) * vec2(5.588, 3.111); return fract(52.9829189 * fract(dot(q, vec2(0.06711056, 0.00583715)))); }
+  void main(){ vec2 d = vUv - 0.5; float r2 = dot(d, d); vec2 o = d * uCA * (1.0 + r2 * 4.0);
+    vec3 c = vec3(texture2D(tDiffuse, vUv + o).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - o).b);
+    c *= 1.0 - uVig * smoothstep(0.1, 0.75, r2 * 2.2); c += (h(gl_FragCoord.xy) - 0.5) * uGrain; gl_FragColor = vec4(c, 1.0); }`,
+};
+const GI = { R: 0, G: 1, B: 2, A: 3 } as const;
+interface Room { id: string; u: RoomU; objs: THREE.Object3D[]; em: { m: THREE.MeshBasicMaterial; grp: Grp; col: THREE.Color; name: string }[]; mats: THREE.MeshStandardMaterial[]; env: THREE.Texture | null; loaded: boolean; flick: number; flickOn: boolean; vis: boolean; glass: boolean }
+interface Leaf { o: THREE.Object3D; base: THREE.Vector3; slide: THREE.Vector3 }
+interface Door { def: DoorDef; leaves: Leaf[]; open: number; target: number; idx: number; lights: THREE.MeshBasicMaterial[]; c: THREE.Vector3; moving: boolean }
+interface Act { o: THREE.Object3D; kind: string; base: THREE.Vector3; baseQ: THREE.Quaternion; axis: THREE.Vector3; amt: number; v: number; target: number; id: string; spd: number }
+
+export class ShipScene {
+  private r: THREE.WebGLRenderer; private scene = new THREE.Scene(); private cam: THREE.PerspectiveCamera; private clock = new THREE.Clock();
+  private composer!: EffectComposer; private bloom!: UnrealBloomPass; private grade!: ShaderPass; private gtao: GTAOPass | null = null;
+  private pmrem: THREE.PMREMGenerator; private ktx: KTX2Loader; private gl!: GLTFLoader; private lib!: MatLib;
+  man!: Manifest; private nav!: Nav; private rooms = new Map<string, Room>(); private doors = new Map<string, Door>(); private acts: Act[] = [];
+  private screens = new ScreenSys(); private steam!: Steam; private dust = new Dust(); private fxObjs: THREE.Object3D[] = []; private flows: THREE.ShaderMaterial[] = []; private holos: THREE.Object3D[] = [];
+  private blinks: { m: THREE.MeshBasicMaterial; col: THREE.Color; ph: number; rate: number; room: string }[] = [];
+  private glassM!: THREE.MeshPhysicalMaterial; private pool: THREE.PointLight[] = [];
+  private sky!: THREE.Mesh; private planet!: THREE.Group; private rocks: RockField | null = null; private sunV = { value: new THREE.Vector3() }; private sunW = new THREE.Vector3(-0.5, 0.5, -0.7).normalize();
+  private audio = new CockpitAudio(); data: ShipData;
+  // player (blender coords)
+  private P: [number, number, number] = [0, 8.2, 2.8]; private yaw = 0; private pitch = -0.05; private eyeH = 1.65; private keys = new Set<string>(); locked = false; lastUnlock = 0; private lockOK = true;
+  private drag: { x: number; y: number } | null = null; private downAt: { x: number; y: number; t: number } | null = null; private bob = 0; private stepPh = 0; private eyeZ = 0;
+  private seat: InteractDef | null = null; private seatT = 1; private seatFrom = new THREE.Vector3(); private near: InteractDef | null = null; private prompt = '';
+  private zoom = 0; private zoomOn = false; private fov = 72;
+  private moodId: SMood = 'park'; private cur = { R: 1, G: 0.8, B: 0.9, A: 1, exp: 1, lamp: new THREE.Color(), strip: new THREE.Color(), neon: new THREE.Color() };
+  private room = ''; private vis = new Set<string>(); private shutter = 0; private shutterT = 0; private shake = 0;
+  private raf = 0; private dead = false; private paused = false; private ro: ResizeObserver; private fpsN = 0; private fpsT = 0; private t = 0; quality: Quality; private auto: boolean; private dpr = 1; private slow = 0;
+  private lowerP: Promise<void> | null = null; private camBase = new THREE.Vector3();
+
+  constructor(private host: HTMLElement, private hooks: Hooks, opts: { quality: 'auto' | Quality; data: ShipData }) {
+    this.auto = opts.quality === 'auto'; this.quality = opts.quality === 'low' ? 'low' : 'high'; this.data = opts.data;
+    const r = (this.r = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false }));
+    r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1; r.info.autoReset = false; r.setClearColor('#000000');
+    r.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;outline:none'; r.domElement.tabIndex = 0; host.appendChild(r.domElement);
+    this.cam = new THREE.PerspectiveCamera(this.fov, 1, 0.03, 6000); this.cam.rotation.order = 'YXZ';
+    this.pmrem = new THREE.PMREMGenerator(r);
+    this.ktx = new KTX2Loader().setTranscoderPath(BASE + 'basis/').detectSupport(r);
+    this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(host);
+    this.bind();
+    this.load().catch((e) => { console.error(e); if (!this.dead) hooks.error(String((e as Error)?.message ?? e)); });
+  }
+
+  // ------------------------------------------------------------------ loading
+  private async load() {
+    const P = (p: number, l: string) => !this.dead && this.hooks.progress(p, l);
+    P(0.02, 'MANİFESTO');
+    this.man = await (await fetch(BASE + DIR + 'manifest.json')).json();
+    this.gl = new GLTFLoader().setKTX2Loader(this.ktx).setMeshoptDecoder(MeshoptDecoder);
+    this.lib = new MatLib(BASE + DIR, this.ktx, this.man); this.lib.aniso = Math.min(8, this.r.capabilities.getMaxAnisotropy());
+    const navP = fetch(BASE + DIR + this.man.nav.file).then((r) => r.arrayBuffer());
+    const rocksP = this.gl.loadAsync(BASE + 'kervan/rocks.glb').catch(() => null);
+    P(0.05, 'MALZEME KÜTÜPHANESİ');
+    await this.lib.preload((f) => P(0.05 + f * 0.3, 'MALZEME KÜTÜPHANESİ'));
+    if (this.dead) return;
+    this.nav = new Nav(await navP, this.man.nav);
+    for (const [id, def] of Object.entries(this.man.rooms)) {
+      const u = newRoomU(); u.floorY.value = def.box[4] < 2.6 ? 0 : 2.8;
+      this.rooms.set(id, { id, u, objs: [], em: [], mats: [], env: null, loaded: false, flick: 1, flickOn: false, vis: true, glass: false });
+    }
+    this.glassM = new THREE.MeshPhysicalMaterial({ color: '#cfe0e6', roughness: 0.03, metalness: 0, transparent: true, opacity: 0.1, depthWrite: false, clearcoat: 1, clearcoatRoughness: 0.02, envMapIntensity: 1.3, side: THREE.DoubleSide });
+    const upper = ['U', 'X'] as const;
+    let k = 0;
+    for (const dk of upper) {
+      const f = this.man.decks[dk]; if (!f) continue;
+      P(0.38 + k * 0.25, dk === 'U' ? 'ÜST GÜVERTE' : 'DIŞ GÖVDE');
+      await this.loadDeck(dk, (x) => P(0.38 + k * 0.25 + x * 0.25, dk === 'U' ? 'ÜST GÜVERTE' : 'DIŞ GÖVDE')); k++;
+      if (this.dead) return;
+    }
+    // space
+    this.sky = makeSky(this.sunW); this.scene.add(this.sky);
+    this.planet = makePlanet(this.sunW); this.scene.add(this.planet);
+    const rocksG = await rocksP;
+    if (rocksG) { const geos: THREE.BufferGeometry[] = []; let base: THREE.MeshStandardMaterial | null = null; rocksG.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { geos.push(m.geometry); base ??= m.material as THREE.MeshStandardMaterial; } }); if (base && geos.length) { this.rocks = makeRocks(geos, rockMaterial(base, this.sunV)); this.scene.add(this.rocks.group); } }
+    this.steam = new Steam(this.man.anchors); this.scene.add(this.steam.pts); this.steam.onBurst = (room) => { if (room === this.room) this.audio.steam(1); };
+    this.scene.add(this.dust.pts);
+    for (let i = 0; i < 4; i++) { const l = new THREE.PointLight(0xffffff, 0, 6, 2); this.pool.push(l); this.scene.add(l); }
+    this.addFx('U'); this.addFx('X');
+    const s = this.man.spawn; const sp = this.nav.nearest(s.p[0], s.p[1], s.p[2]) ?? s.p; this.P = [sp[0], sp[1], sp[2]]; this.eyeZ = this.P[2] + this.eyeH; this.yaw = s.yaw;
+    this.updateRoom(true); this.applyMood(true);
+    this.buildPost(); this.resize();
+    P(0.9, 'YANSIMA HARİTALARI'); this.captureEnvs(['U', 'X']);
+    P(0.97, 'GÖLGELENDİRİCİLER'); await this.r.compileAsync(this.scene, this.cam).catch(() => {});
+    if (this.dead) return;
+    this.screens.drawAll(this.dataNow());
+    this.loop(); this.hooks.ready();
+    // lower deck in the background
+    if (this.man.decks.L) this.lowerP = this.loadDeck('L', () => {}).then(() => { if (this.dead) return; this.addFx('L'); this.captureEnvs(['L']); this.updateRoom(true); this.hooks.deck('ALT GÜVERTE HAZIR'); }).catch((e) => console.warn('lower deck', e));
+  }
+
+  private async loadDeck(dk: 'U' | 'L' | 'X', onP: (f: number) => void) {
+    const ids = [...this.rooms.keys()].filter((id) => this.man.rooms[id].deck === dk && this.man.rooms[id].lm);
+    const lmP = Promise.all(ids.map(async (id) => {
+      const d = this.man.rooms[id].lm!; const r = this.rooms.get(id)!;
+      const [lm, mk] = await Promise.all([this.ktx.loadAsync(BASE + DIR + d.lm), d.mask ? this.ktx.loadAsync(BASE + DIR + d.mask) : Promise.resolve(null)]);
+      for (const t of [lm, mk]) if (t) { t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.channel = 1; t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true; }
+      r.u.lm.value = lm; r.u.mask.value = mk ?? this.lib.noise; r.u.lmScale.value.set(...d.scale);
+    }));
+    let last = 0;
+    const glb = await new Promise<{ scene: THREE.Group }>((res, rej) => this.gl.load(BASE + DIR + this.man.decks[dk], (g) => res(g as unknown as { scene: THREE.Group }), (e) => { if (e.total) { const p = e.loaded / e.total; if (p - last > 0.02) { last = p; onP(p * 0.9); } } }, rej));
+    await lmP; if (this.dead) return;
+    this.setupDeck(glb.scene);
+    for (const id of ids) this.rooms.get(id)!.loaded = true;
+    if (dk === 'X') this.rooms.get('ext')!.loaded = true;
+    onP(1);
+  }
+
+  private setupDeck(root: THREE.Group) {
+    const meta = (o: THREE.Object3D) => { let n: THREE.Object3D | null = o; while (n && !/^(ST|EM|GL|SCR|DOOR|DL|DYN|BL)_/.test(n.name)) n = n.parent; return n; };
+    const dyn: THREE.Object3D[] = [];
+    root.updateMatrixWorld(true);
+    root.traverse((o) => {
+      const m = o as THREE.Mesh; if (!m.isMesh) return;
+      const top = meta(m); if (!top) return; const ud = top.userData as Record<string, unknown>; const nm = top.name;
+      const roomId = String(ud.room ?? 'living'); const room = this.rooms.get(roomId) ?? this.rooms.get('living')!;
+      const mats = (Array.isArray(m.material) ? m.material : [m.material]) as THREE.Material[];
+      if (nm.startsWith('ST_')) {
+        const ru = room.u.lm.value ? room.u : null;
+        const nmats = mats.map((x) => { const mm = this.lib.get(x.name, room.id, ru) as THREE.MeshStandardMaterial; if (!room.mats.includes(mm)) room.mats.push(mm); return mm; });
+        m.material = nmats.length === 1 ? nmats[0] : nmats; m.matrixAutoUpdate = false; m.updateMatrix(); room.objs.push(m);
+      } else if (nm.startsWith('EM_') || nm.startsWith('DL_') || nm.startsWith('BL_') || ud.blink) {
+        const nmats = mats.map((x) => this.emMat(x.name, room, nm, ud));
+        m.material = nmats.length === 1 ? nmats[0] : nmats; room.objs.push(m);
+      } else if (nm.startsWith('GL_')) { m.material = this.glassM; m.renderOrder = 6; room.objs.push(m); room.glass = true; }
+      else if (nm.startsWith('SCR_')) { const id = Number(nm.slice(4)); const def = this.man.screens.find((s) => s.id === id); if (def) this.screens.add(def, m); room.objs.push(m); }
+      else if (nm.startsWith('DYN_') && ud.screen !== undefined) {
+        const def = this.man.screens.find((s) => s.id === Number(ud.screen)); if (def) this.screens.add(def, m);
+        if (!dyn.includes(top)) dyn.push(top); room.objs.push(m);
+      }
+      else if (nm.startsWith('DOOR_') || nm.startsWith('DYN_')) {
+        const nmats = mats.map((x) => { const mm = this.lib.get(x.name, room.id, null) as THREE.MeshStandardMaterial; if (!room.mats.includes(mm)) room.mats.push(mm); return mm; });
+        m.material = nmats.length === 1 ? nmats[0] : nmats; if (!dyn.includes(top)) dyn.push(top); room.objs.push(m);
+      }
+    });
+    for (const top of dyn) {
+      const ud = top.userData as Record<string, unknown>;
+      if (top.name.startsWith('DOOR_')) {
+        const id = String(ud.door); let d = this.doors.get(id);
+        if (!d) { const def = this.man.doors.find((x) => x.id === id)!; if (!def) continue; d = { def, leaves: [], open: 0, target: 0, idx: this.man.nav.doors.indexOf(id), lights: [], c: b2t(def.p), moving: false }; this.doors.set(id, d); this.data.doors[id] = { open: 0, locked: def.locked, label: def.label ?? id }; }
+        const sv = (ud.slide as number[]) ?? [0, 0, 0];
+        d.leaves.push({ o: top, base: top.position.clone(), slide: new THREE.Vector3(sv[0], sv[2], -sv[1]) });
+      } else {
+        const ax = (ud.axis as number[]) ?? [0, 0, 1];
+        this.acts.push({ o: top, kind: String(ud.act ?? 'spin'), base: top.position.clone(), baseQ: top.quaternion.clone(), axis: new THREE.Vector3(ax[0], ax[2], -ax[1]).normalize(), amt: Number(ud.amt ?? 1), v: 0, target: 0, id: String(ud.id ?? ''), spd: Number(ud.spd ?? 1) });
+      }
+    }
+    // door status light materials
+    root.traverse((o) => { if (o.name.startsWith('DL_')) { const id = o.name.split('_')[1]; const d = this.doors.get(id); const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial; if (d && m && !Array.isArray(m)) d.lights.push(m); } });
+    this.scene.add(root);
+  }
+  private emMat(name: string, room: Room, objName: string, ud: Record<string, unknown>) {
+    const def = this.man.emis[name] ?? this.man.emis.e_ind_a;
+    const m = new THREE.MeshBasicMaterial({ color: new THREE.Color(...def.color) }); m.name = name;
+    if (objName.startsWith('DL_')) return m;
+    if (ud.blink || objName.startsWith('BL_')) { this.blinks.push({ m, col: new THREE.Color(...def.color), ph: Math.random() * 6, rate: Number(ud.rate ?? 1), room: room.id }); return m; }
+    room.em.push({ m, grp: def.grp, col: new THREE.Color(...def.color), name });
+    return m;
+  }
+  private addFx(dk: string) {
+    for (const a of this.man.anchors) {
+      const rd = this.man.rooms[a.room]; if (!rd || rd.deck !== dk) continue;
+      let o: THREE.Object3D | null = null;
+      if (a.kind === 'cone') o = makeCone(a, new THREE.Color(...((a.color as V3) ?? [1, 0.86, 0.68])));
+      else if (a.kind === 'flow') { const f = makeFlow(a); this.flows.push(f.material as THREE.ShaderMaterial); o = f; }
+      else if (a.kind === 'holo') { o = makeHolo(a); this.holos.push(o); }
+      else if (a.kind === 'flicker') { const r = this.rooms.get(a.room); if (r) r.flickOn = true; }
+      if (o) { o.userData.room = a.room; this.fxObjs.push(o); this.scene.add(o); }
+    }
+  }
+
+  private captureEnvs(decks: string[]) {
+    const rt = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType });
+    const cc = new THREE.CubeCamera(0.05, 3000, rt); this.scene.add(cc);
+    const saved = new Map<string, boolean>(); this.rooms.forEach((r) => saved.set(r.id, r.vis));
+    this.rooms.forEach((r) => this.showRoom(r, true));
+    for (const r of this.rooms.values()) {
+      const def = this.man.rooms[r.id]; if (!decks.includes(def.deck) || r.id === 'ext' || !r.loaded) continue;
+      const b = def.box; cc.position.copy(b2t([(b[0] + b[1]) / 2, (b[2] + b[3]) / 2, b[4] + 1.5]));
+      cc.update(this.r, this.scene);
+      r.env?.dispose(); r.env = this.pmrem.fromCubemap(rt.texture).texture;
+      for (const m of r.mats) { m.envMap = r.env; m.needsUpdate = true; }
+    }
+    const ext = this.rooms.get('ext'); const cock = this.rooms.get('cockpit');
+    if (ext && cock?.env) for (const m of ext.mats) { m.envMap = cock.env; m.needsUpdate = true; }
+    this.glassM.envMap = cock?.env ?? null;
+    this.scene.remove(cc); rt.dispose();
+    this.rooms.forEach((r) => this.showRoom(r, saved.get(r.id) ?? true));
+  }
+  private showRoom(r: Room, on: boolean) { if (r.vis === on) return; r.vis = on; for (const o of r.objs) o.visible = on; }
+
+  private buildPost() {
+    const r = this.r; const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1;
+    this.composer?.dispose(); this.gtao?.dispose(); this.gtao = null;
+    const c = (this.composer = new EffectComposer(r, new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 0 })));
+    c.addPass(new RenderPass(this.scene, this.cam));
+    if (this.quality === 'high') {
+      const g = (this.gtao = new GTAOPass(this.scene, this.cam, w, h));
+      g.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.4, thickness: 1.2, scale: 1.0, samples: 12 }); g.updatePdMaterial({ radius: 6, rings: 2, samples: 12 }); g.blendIntensity = 0.75; c.addPass(g);
+    }
+    c.addPass(new ShaderPass(Sanitize));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.5, 0.6, 0.9); c.addPass(this.bloom);
+    c.addPass(new OutputPass());
+    this.grade = new ShaderPass(Grade); c.addPass(this.grade);
+    if (this.quality === 'high') c.addPass(new SMAAPass());
+  }
+
+  // ------------------------------------------------------------------ rooms / visibility
+  private roomAt(x: number, y: number, z: number) {
+    let best = '', bv = 1e9;
+    for (const [id, d] of Object.entries(this.man.rooms)) {
+      if (id === 'ext') continue; const b = d.box;
+      if (x >= b[0] - 0.08 && x <= b[1] + 0.08 && y >= b[2] - 0.08 && y <= b[3] + 0.08 && z >= b[4] - 0.4 && z <= b[5]) { const v = (b[1] - b[0]) * (b[3] - b[2]); if (v < bv) { bv = v; best = id; } }
+    }
+    return best;
+  }
+  private neighbours(id: string) {
+    const s = new Set<string>([id]);
+    for (const d of this.man.doors) { if (d.room === id) s.add(d.room2); if (d.room2 === id) s.add(d.room); }
+    for (const a of this.man.anchors) if (a.kind === 'link' && (a.room === id || a.to === id)) { s.add(a.room); s.add(String(a.to)); }
+    return s;
+  }
+  private updateRoom(force = false) {
+    const id = this.roomAt(this.P[0], this.P[1], this.P[2] + 0.3) || this.room || 'living';
+    if (id === this.room && !force) return;
+    this.room = id; this.data.room = id;
+    const vis = this.neighbours(id); for (const n of [...vis]) for (const m of this.neighbours(n)) if (this.man.rooms[m]?.deck === this.man.rooms[id]?.deck) vis.add(m);
+    let glass = false; for (const v of vis) if (this.rooms.get(v)?.glass) glass = true;
+    if (glass) vis.add('ext');
+    this.vis = vis; this.rooms.forEach((r) => this.showRoom(r, vis.has(r.id)));
+    for (const o of this.fxObjs) o.visible = vis.has(String(o.userData.room));
+    this.sky.visible = this.planet.visible = glass; if (this.rocks) this.rocks.group.visible = glass;
+    this.audio.setRoom(this.man.rooms[id]?.audio ?? ''); this.hooks.room(this.man.rooms[id]?.name ?? '');
+  }
+
+  // ------------------------------------------------------------------ moods
+  setMood(m: SMood) { this.moodId = m; this.audio.setMood(m === 'alarm' ? 'alarm' : m === 'launch' ? 'launch' : m); this.data.mood = m; this.data.moodLabel = SMOODS[m].label; }
+  private applyMood(snap = false, dt = 0) {
+    const d = SMOODS[this.moodId]; const k = snap ? 1 : 1 - Math.exp(-dt * 2.2); const c = this.cur; const t = this.t;
+    let g = d.G; if (this.moodId === 'alarm') g *= 0.35 + 0.65 * Math.max(0, Math.sin(t * 3.4));
+    c.R += (d.R - c.R) * k; c.G += (g - c.G) * (this.moodId === 'alarm' ? 1 : k); c.B += (d.B - c.B) * k; c.A += (d.A - c.A) * k; c.exp += (d.exp - c.exp) * k;
+    c.lamp.lerp(new THREE.Color(d.lamp), k); c.strip.lerp(new THREE.Color(d.strip), k); c.neon.lerp(new THREE.Color(d.neon), k);
+    const PI = Math.PI;
+    for (const r of this.rooms.values()) {
+      if (!r.vis && !snap) continue;
+      let fl = 1; if (r.flickOn) { if (Math.random() < dt * 3) r.flick = Math.random() < 0.35 ? 0.05 + Math.random() * 0.4 : 1; fl = r.flick; }
+      const u = r.u.G;
+      u[0].value.set(c.lamp.r, c.lamp.g, c.lamp.b).multiplyScalar(c.R * PI);
+      u[1].value.set(c.strip.r, c.strip.g, c.strip.b).multiplyScalar(c.G * PI);
+      u[2].value.setScalar(c.B * PI); if (this.moodId === 'alarm') u[2].value.set(1, 0.5, 0.45).multiplyScalar(c.B * PI);
+      u[3].value.setScalar(c.A * PI * fl);
+      for (const e of r.em) {
+        const lv = e.grp === 'R' ? c.R : e.grp === 'G' ? c.G : e.grp === 'B' ? c.B : c.A * fl;
+        const tint = e.grp === 'R' ? c.lamp : e.grp === 'G' && (e.name === 'e_strip' || e.name === 'e_floor') ? c.strip : e.grp === 'G' && e.name === 'e_neon' ? c.neon : null;
+        e.m.color.copy(e.col); if (tint) e.m.color.multiply(tint); e.m.color.multiplyScalar(0.15 + lv * 1.9);
+      }
+    }
+    this.r.toneMappingExposure = c.exp; this.screens.setLevel(Math.min(1.2, 0.55 + c.B * 0.6));
+    for (const f of this.flows) f.uniforms.uLvl.value = 0.5 + c.A * 0.5;
+  }
+
+  // ------------------------------------------------------------------ input
+  private bind() {
+    const el = this.r.domElement;
+    addEventListener('keydown', this.onKey); addEventListener('keyup', this.onKey); el.addEventListener('pointerdown', this.onDown); addEventListener('pointerup', this.onUp); addEventListener('pointermove', this.onMove);
+    el.addEventListener('contextmenu', this.onCtx); document.addEventListener('pointerlockchange', this.onLock); document.addEventListener('visibilitychange', this.onVis); addEventListener('blur', this.onBlur);
+    el.addEventListener('mousedown', this.onMouse); addEventListener('mouseup', this.onMouse);
+  }
+  private onCtx = (e: Event) => e.preventDefault();
+  private onMouse = (e: MouseEvent) => { if (e.button === 2) this.zoomOn = e.type === 'mousedown'; };
+  private onBlur = () => { this.keys.clear(); this.zoomOn = false; };
+  private onVis = () => { this.paused = document.hidden; if (!this.paused) this.clock.getDelta(); };
+  private onLock = () => { const was = this.locked; this.locked = document.pointerLockElement === this.r.domElement; if (was && !this.locked) this.lastUnlock = performance.now(); this.hooks.lock(this.locked); };
+  private onKey = (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    if (e.type === 'keyup') { this.keys.delete(e.code); return; }
+    this.keys.add(e.code);
+    if (!e.repeat) { if (e.code === 'KeyF' || e.code === 'KeyE') this.use(); if (e.code === 'KeyB') this.toggleShutters(); }
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+  };
+  private onMove = (e: PointerEvent) => {
+    const s = this.zoom > 0.5 ? 0.6 : 1;
+    if (this.locked) this.look(e.movementX, e.movementY, 0.0022 * s);
+    else if (this.drag) { this.look(e.clientX - this.drag.x, e.clientY - this.drag.y, 0.0042 * s); this.drag = { x: e.clientX, y: e.clientY }; }
+  };
+  private look(dx: number, dy: number, s: number) {
+    if (Math.abs(dx) > 300 || Math.abs(dy) > 300) return;
+    this.yaw -= dx * s; this.pitch = Math.max(-1.4, Math.min(1.35, this.pitch - dy * s));
+    if (this.seat) { const y0 = Number(this.seat.yaw ?? 0); const lim = this.seat.kind === 'bunk' ? 1.2 : 1.9; this.yaw = y0 + Math.max(-lim, Math.min(lim, this.yaw - y0)); }
+  }
+  private onDown = (e: PointerEvent) => { if (e.button !== 0 || this.locked) return; this.drag = { x: e.clientX, y: e.clientY }; this.downAt = { x: e.clientX, y: e.clientY, t: performance.now() }; };
+  private onUp = (e: PointerEvent) => { const d = this.downAt; this.drag = null; this.downAt = null; if (!d || this.locked) return; if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5 && performance.now() - d.t < 350) this.requestLock(); };
+  requestLock() { if (!this.lockOK) return; const el = this.r.domElement as unknown as { requestPointerLock(o?: unknown): Promise<void> | void }; try { const p = el.requestPointerLock({ unadjustedMovement: true }); if (p && 'catch' in p) p.catch(() => { try { const q = el.requestPointerLock(); if (q && 'catch' in q) q.catch(() => (this.lockOK = false)); } catch { this.lockOK = false; } }); } catch { this.lockOK = false; } }
+  unlock() { if (document.pointerLockElement) document.exitPointerLock(); }
+
+  /** F / E: sit, lie, stand up, or trigger the nearest interactable */
+  use() {
+    if (this.seat) { const st = this.seat.stand as V3 | undefined; this.seatFrom.copy(this.camBase); if (st) { const f = this.nav.nearest(st[0], st[1], this.seat.p[2] - 1.0) ?? [st[0], st[1], this.P[2]]; this.P = [f[0], f[1], f[2]]; } this.seat = null; this.seatT = 0; this.audio.seat(false); this.setPrompt(); return; }
+    const n = this.near; if (!n) return;
+    if (n.kind === 'seat' || n.kind === 'bunk') { this.seatFrom.copy(this.camBase); this.seat = n; this.seatT = 0; this.yaw = Number(n.yaw ?? 0); this.pitch = n.kind === 'bunk' ? 0.5 : -0.1; this.audio.seat(true); }
+    else if (n.kind === 'act') { for (const a of this.acts) if (a.id === n.target) { a.target = a.target > 0.5 ? 0 : 1; } this.audio.click(); if (n.sound === 'hatch') this.audio.hatch(); }
+    else if (n.kind === 'shutter') this.toggleShutters();
+    this.setPrompt();
+  }
+  toggleShutters() { this.shutterT = this.shutterT > 0.5 ? 0 : 1; for (const a of this.acts) if (a.kind === 'shutter') a.target = this.shutterT; this.audio.door(this.shutterT < 0.5, true); }
+  private setPrompt() {
+    let p = '';
+    if (this.seat) p = this.seat.kind === 'bunk' ? 'F · KALK' : 'F · KALK';
+    else if (this.near) { const n = this.near; const on = n.kind === 'act' && this.acts.some((a) => a.id === n.target && a.target > 0.5); p = `F · ${on && n.label_on ? String(n.label_on) : n.label}`; }
+    if (p !== this.prompt) { this.prompt = p; this.hooks.prompt({ key: p ? 'F' : '', text: p.slice(4) }); }
+  }
+
+  // ------------------------------------------------------------------ simulation
+  private step(dt: number) {
+    const k = this.keys; const run = k.has('ShiftLeft') || k.has('ShiftRight');
+    const target = new THREE.Vector3();
+    if (this.seat) { b2t(this.seat.p, target); this.bob *= 0.9; }
+    else {
+      const f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
+      const sd = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+      const sp = (run ? 2.7 : 1.45) * (this.zoom > 0.5 ? 0.6 : 1);
+      const fx = -Math.sin(this.yaw), fy = Math.cos(this.yaw); const rx = fy, ry = -fx;
+      let mx = fx * f + rx * sd, my = fy * f + ry * sd; const L = Math.hypot(mx, my); const moving = L > 0 && this.seatT >= 1;
+      if (moving) {
+        mx = (mx / L) * sp * dt; my = (my / L) * sp * dt; const z0 = this.P[2];
+        const n = Math.ceil(Math.hypot(mx, my) / 0.04); let ok = false;
+        for (let i = 0; i < n; i++) ok = this.nav.move(this.P, mx / n, my / n) || ok;
+        if (ok) { this.stepPh += dt * (run ? 9.5 : 6.8) * (Math.abs(this.P[2] - z0) > 0.05 ? 1.2 : 1); if (this.stepPh > Math.PI) { this.stepPh -= Math.PI; this.audio.step(run); } }
+      }
+      if (Number.isNaN(this.nav.floorAt(this.P[0], this.P[1], this.P[2]))) { const nn = this.nav.nearest(this.P[0], this.P[1], this.P[2]); if (nn) this.P = [nn[0], nn[1], nn[2]]; }
+      this.bob += ((moving ? 1 : 0) - this.bob) * Math.min(1, dt * 8);
+      const ez = this.P[2] + this.eyeH; this.eyeZ += (ez - this.eyeZ) * Math.min(1, dt * 12);
+      b2t([this.P[0], this.P[1], this.eyeZ], target);
+      // nearest interactable (in front, within reach)
+      let best: InteractDef | null = null, bd = 1.25;
+      for (const it of this.man.interact) {
+        const ip = (it.at as V3) ?? it.p; const dx = ip[0] - this.P[0], dy = ip[1] - this.P[1], dz = ip[2] - (this.P[2] + 1.0);
+        const dist = Math.hypot(dx, dy); if (dist > bd || Math.abs(dz) > 1.2) continue;
+        const facing = (dx * fx + dy * fy) / Math.max(dist, 1e-3); if (dist > 0.5 && facing < 0.3) continue;
+        bd = dist; best = it;
+      }
+      if (best !== this.near) this.near = best;
+    }
+    this.setPrompt();
+    if (this.seatT < 1) { this.seatT = Math.min(1, this.seatT + dt * 2.0); const s = this.seatT * this.seatT * (3 - 2 * this.seatT); this.camBase.copy(this.seatFrom).lerp(target, s); }
+    else this.camBase.copy(target);
+    const bobY = Math.sin(this.stepPh * 2) * 0.016 * this.bob, bobX = Math.cos(this.stepPh) * 0.011 * this.bob;
+    this.cam.position.copy(this.camBase); this.cam.position.y += bobY; this.cam.position.x += bobX * Math.cos(this.yaw); this.cam.position.z -= bobX * Math.sin(this.yaw);
+    if (this.moodId === 'launch') this.shake = Math.min(1, this.shake + dt * 0.3); else this.shake = Math.max(0, this.shake - dt);
+    const sh = this.shake * 0.0022; this.cam.rotation.set(this.pitch + (Math.random() - 0.5) * sh, this.yaw + (Math.random() - 0.5) * sh, 0);
+    // right-mouse zoom
+    this.zoom += ((this.zoomOn ? 1 : 0) - this.zoom) * Math.min(1, dt * 9);
+    const fov = this.fov - 22 * this.zoom; if (Math.abs(this.cam.fov - fov) > 0.01) { this.cam.fov = fov; this.cam.updateProjectionMatrix(); }
+    this.updateRoom();
+  }
+  private doorsStep(dt: number) {
+    for (const d of this.doors.values()) {
+      const p = d.def.p; const dz = this.P[2] - (p[2] - 1.0);
+      const near = Math.hypot(this.P[0] - p[0], this.P[1] - p[1]) < 1.75 && Math.abs(dz) < 1.2;
+      const tgt = d.def.locked ? 0 : (d.def.auto ? (near ? 1 : 0) : d.target);
+      if (tgt !== d.target || (tgt === 1 && d.open === 0) ) { if (tgt !== d.target) this.audio.door(tgt === 1, d.def.heavy); d.target = tgt; }
+      const sp = d.def.heavy ? 0.9 : 1.7; const prev = d.open;
+      d.open = tgt > d.open ? Math.min(1, d.open + dt * sp) : Math.max(0, d.open - dt * sp * 0.8);
+      if (d.open !== prev || !d.moving) {
+        const e = d.open * d.open * (3 - 2 * d.open);
+        for (const l of d.leaves) l.o.position.copy(l.base).addScaledVector(l.slide, e);
+        d.moving = true;
+      }
+      if (d.idx >= 0) this.nav.doorOpen[d.idx] = d.open;
+      const st = this.data.doors[d.def.id]; if (st) st.open = d.open;
+      const col = d.def.locked ? [1, 0.12, 0.06] : d.open > 0.05 ? [0.2, 1, 0.35] : [1, 0.6, 0.12];
+      const blink = d.open > 0.05 && d.open < 0.95 ? (Math.sin(this.t * 18) > 0 ? 2.4 : 0.4) : 2.0;
+      for (const m of d.lights) m.color.setRGB(col[0] * blink, col[1] * blink, col[2] * blink);
+    }
+  }
+  private actsStep(dt: number) {
+    const q = new THREE.Quaternion();
+    for (const a of this.acts) {
+      if (a.kind === 'spin') { a.v += dt * a.spd * (this.moodId === 'launch' ? 2 : 1); q.setFromAxisAngle(a.axis, a.v * Math.PI * 2); a.o.quaternion.copy(a.baseQ).premultiply(q); continue; }
+      const sp = a.kind === 'shutter' ? 0.45 : 1.2; const prev = a.v;
+      a.v = a.target > a.v ? Math.min(1, a.v + dt * sp) : Math.max(0, a.v - dt * sp);
+      if (a.v === prev) continue;
+      const e = a.v * a.v * (3 - 2 * a.v);
+      if (a.kind === 'hinge' || a.kind === 'drop') { q.setFromAxisAngle(a.axis, e * a.amt); a.o.quaternion.copy(a.baseQ).premultiply(q); }
+      else { const s = (a.o.userData.slide as number[]) ?? [0, 0, 0]; a.o.position.copy(a.base).add(new THREE.Vector3(s[0], s[2], -s[1]).multiplyScalar(e)); }
+    }
+  }
+  private lightsStep() {
+    // 4 nearest cabin lamps in visible rooms become real point lights (specular accents; diffuse is baked)
+    const cp = this.cam.position; const cand: { d: number; l: Manifest['lights'][number] }[] = [];
+    for (const l of this.man.lights) { if (l.grp !== 'R' || !this.vis.has(l.room)) continue; const p = b2t(l.loc); cand.push({ d: p.distanceToSquared(cp), l }); }
+    cand.sort((a, b) => a.d - b.d);
+    this.pool.forEach((pl, i) => { const c = cand[i]; if (!c) { pl.intensity = 0; return; } b2t(c.l.loc, pl.position); pl.position.y -= 0.06; pl.color.setRGB(...c.l.color).multiply(this.cur.lamp); pl.intensity = Math.min(6, c.l.energy * 0.06) * this.cur.R; pl.distance = 5; });
+  }
+  private animate(dt: number) {
+    const t = this.t;
+    this.steam?.update(dt, this.vis); this.dust.update(t, this.cam.position, SMOODS[this.moodId].dust);
+    for (const f of this.flows) f.uniforms.uT.value = t * (this.moodId === 'launch' ? 2 : 1);
+    for (const h of this.holos) { const s = h.userData.spin as THREE.Object3D; s.rotation.y = t * 0.4; s.position.y = Math.sin(t * 1.3) * 0.01; }
+    for (const b of this.blinks) { const on = Math.sin(t * 3 * b.rate + b.ph) > 0.2 ? 2.2 : 0.15; b.m.color.copy(b.col).multiplyScalar(this.moodId === 'alarm' ? (Math.sin(t * 6) > 0 ? 2.6 : 0.1) : on); }
+    this.rocks?.update(dt); this.sunV.value.copy(this.sunW).transformDirection(this.cam.matrixWorldInverse);
+    this.data.t = t; this.screens.tick(this.data, this.vis, 2);
+    this.audio.tick(dt);
+  }
+  private dataNow() { this.data.t = this.t; return this.data; }
+
+  private loop = () => {
+    if (this.dead) return; this.raf = requestAnimationFrame(this.loop); if (this.paused) return;
+    const dt = Math.min(0.1, this.clock.getDelta()); this.t += dt;
+    this.doorsStep(dt); this.actsStep(dt); this.step(dt); this.cam.updateMatrixWorld(); this.animate(dt); this.applyMood(false, dt); this.lightsStep();
+    this.grade.uniforms.uTime.value = this.t;
+    this.r.info.reset(); this.composer.render();
+    this.fpsN++; this.fpsT += dt;
+    if (this.fpsT > 0.5) {
+      const fps = Math.round(this.fpsN / this.fpsT); this.hooks.stats(fps, this.r.info.render.calls, this.r.info.render.triangles); this.fpsN = 0; this.fpsT = 0;
+      if (this.auto) { if (fps < 40) this.slow++; else this.slow = Math.max(0, this.slow - 1); if (this.slow > 4 && this.dpr > 1) { this.slow = 0; this.dpr = Math.max(1, this.dpr - 0.25); this.resize(); } else if (this.slow > 8 && this.quality === 'high') { this.slow = 0; this.quality = 'low'; this.buildPost(); this.resize(); } }
+    }
+  };
+  private resize() {
+    const w = this.host.clientWidth || 1, h = this.host.clientHeight || 1;
+    if (!this.dpr || (this.dpr === 1 && !this.composer)) this.dpr = this.quality === 'high' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+    this.r.setPixelRatio(this.dpr); this.r.setSize(w, h, false); this.cam.aspect = w / h; this.cam.updateProjectionMatrix();
+    if (this.composer) { this.composer.setPixelRatio(this.dpr); this.composer.setSize(w, h); this.bloom.resolution.set(w, h); this.gtao?.setSize(w * this.dpr, h * this.dpr); }
+  }
+  setQuality(q: 'auto' | Quality) { this.auto = q === 'auto'; this.quality = q === 'low' ? 'low' : 'high'; this.dpr = this.quality === 'high' ? Math.min(window.devicePixelRatio || 1, 2) : 1; if (this.composer) { this.buildPost(); this.resize(); } }
+  setData(d: Partial<ShipData>) { Object.assign(this.data, d); }
+  pauseExt(on: boolean) { this.paused = on; this.audio.pause(on); if (!on) this.clock.getDelta(); }
+  /** QC (?qc): place the player (blender coords, feet z) and view */
+  qcPose(x: number, y: number, z: number, yaw: number, pitch: number) { this.seat = null; this.seatT = 1; this.P = [x, y, z]; this.eyeZ = z + this.eyeH; this.yaw = yaw; this.pitch = pitch; this.updateRoom(true); }
+  qcCam(x: number, y: number, z: number, yaw: number, pitch: number, fov = 72) { this.qcPose(x, y, z - this.eyeH, yaw, pitch); this.fov = fov; }
+  qcKey(code: string, down: boolean) { if (down) this.keys.add(code); else this.keys.delete(code); }
+  get qcState() { return { P: [...this.P], room: this.room, vis: [...this.vis], seat: this.seat?.label ?? '', near: this.near?.label ?? '', doors: Object.fromEntries([...this.doors].map(([k, d]) => [k, Math.round(d.open * 100) / 100])), calls: this.r.info.render.calls, tris: this.r.info.render.triangles, lower: !!this.rooms.get('vest')?.loaded, zoom: this.zoom }; }
+  get lowerReady() { return this.lowerP; }
+
+  dispose() {
+    this.dead = true; cancelAnimationFrame(this.raf); this.ro.disconnect(); this.unlock();
+    const el = this.r.domElement;
+    removeEventListener('keydown', this.onKey); removeEventListener('keyup', this.onKey); el.removeEventListener('pointerdown', this.onDown); removeEventListener('pointerup', this.onUp); removeEventListener('pointermove', this.onMove);
+    el.removeEventListener('contextmenu', this.onCtx); el.removeEventListener('mousedown', this.onMouse); removeEventListener('mouseup', this.onMouse);
+    document.removeEventListener('pointerlockchange', this.onLock); document.removeEventListener('visibilitychange', this.onVis); removeEventListener('blur', this.onBlur);
+    this.audio.dispose(); this.rocks?.dispose();
+    this.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); const mats = (Array.isArray(m.material) ? m.material : m.material ? [m.material] : []) as THREE.Material[]; for (const mt of mats) mt.dispose(); });
+    this.rooms.forEach((r) => { r.u.lm.value?.dispose(); r.u.mask.value?.dispose(); r.env?.dispose(); });
+    this.screens.items.forEach((s) => s.tex.dispose()); this.lib?.dispose(); this.pmrem.dispose(); this.ktx.dispose();
+    this.gtao?.dispose(); this.composer?.passes.forEach((p) => p.dispose?.()); this.composer?.dispose();
+    this.r.renderLists.dispose(); this.r.dispose(); this.r.forceContextLoss(); el.remove();
+  }
+}
