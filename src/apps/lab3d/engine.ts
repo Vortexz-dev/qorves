@@ -15,7 +15,7 @@ import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { hullTex, deckTex, glowTex, type PBR } from './tex';
 import { buildHangar, HW, ZF, ZB, type Hangar } from './hangar';
 import { buildKervan, type Kervan, type KervanOpts } from './kervan';
-import { holoMat, dustMat } from './shaders';
+import { holoMat, dustMat, Sanitize } from './shaders';
 import { MOODS, type Mood, type MoodDef } from './moods';
 import { HangarAudio } from './audio';
 
@@ -173,6 +173,7 @@ export class HangarScene {
     const rt = new THREE.WebGLRenderTarget(w * pr, h * pr, { type: THREE.HalfFloatType, samples: hi ? 4 : 2 });
     const c = (this.composer = new EffectComposer(this.renderer, rt)); c.setPixelRatio(pr); c.setSize(w, h);
     c.addPass(new RenderPass(this.scene, this.camera));
+    c.addPass(new ShaderPass(Sanitize)); // NaN/Inf öldür + HDR tavan; bloom mip'e siyah blok yayılmasın
     this.bloom = new UnrealBloomPass(new THREE.Vector2(w * (hi ? 1 : 0.5), h * (hi ? 1 : 0.5)), 0.55, 0.62, 0.86); c.addPass(this.bloom);
     c.addPass(new OutputPass()); this.grade = new ShaderPass(Grade); c.addPass(this.grade);
   }
