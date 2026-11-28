@@ -354,7 +354,7 @@ export class ShipScene {
   private step(dt: number) {
     const k = this.keys; const run = k.has('ShiftLeft') || k.has('ShiftRight');
     const target = new THREE.Vector3();
-    if (this.seat) { b2t(this.seat.p, target); this.bob *= 0.9; }
+    if (this.seat) { const sp = this.seat.p; const ey = this.seat.eye as V3 | undefined; b2t(ey && sp[2] - this.P[2] < 0.7 ? ey : sp, target); this.bob *= 0.9; }  // low stool seats (engineer): use the authored eye height
     else {
       const f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
       const sd = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);

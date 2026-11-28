@@ -14,3 +14,8 @@ Sound: synthesized at runtime with Web Audio. No samples.
 
 Runtime libraries: three.js (MIT), Basis Universal KTX2 transcoder (Binomial, Apache 2.0, public/locus/basis), meshoptimizer decoder (MIT, Arseny Kapoulkine).
 Textures were converted/combined into packed maps (colour / normal / ORM) and compressed to KTX2 for this project; lightmaps and decals are baked here.
+
+Runtime libraries: three.js (MIT), meshoptimizer decoder (MIT), Basis Universal KTX2 transcoder (Apache-2.0, in /locus/basis).
+Lightmaps, masks and all textures were processed and compressed by Qorves tooling (Blender Cycles bake, KTX2 via toktx).
+Exterior rock field (/locus/kervan/rocks.glb): original geometry, Poly Haven dark_rock texture (CC0).
+Planet, sky and nebula: procedural shaders written for this project.
