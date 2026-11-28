@@ -39,9 +39,9 @@ const Grade = {
 };
 const GI = { R: 0, G: 1, B: 2, A: 3 } as const;
 interface Room { id: string; u: RoomU; objs: THREE.Object3D[]; em: { m: THREE.MeshBasicMaterial; grp: Grp; col: THREE.Color; name: string }[]; mats: THREE.MeshStandardMaterial[]; env: THREE.Texture | null; loaded: boolean; flick: number; flickOn: boolean; vis: boolean; glass: boolean }
-interface Leaf { o: THREE.Object3D; base: THREE.Vector3; slide: THREE.Vector3 }
+interface Leaf { o: THREE.Object3D; base: THREE.Vector3; slide: THREE.Vector3; q0?: THREE.Quaternion; axis?: THREE.Vector3; amt?: number }
 interface Door { def: DoorDef; leaves: Leaf[]; open: number; target: number; idx: number; lights: THREE.MeshBasicMaterial[]; c: THREE.Vector3; moving: boolean }
-interface Act { o: THREE.Object3D; kind: string; base: THREE.Vector3; baseQ: THREE.Quaternion; axis: THREE.Vector3; amt: number; v: number; target: number; id: string; spd: number }
+interface Act { o: THREE.Object3D; kind: string; base: THREE.Vector3; baseQ: THREE.Quaternion; axis: THREE.Vector3; amt: number; v: number; target: number; id: string; spd: number; room: string }
 
 export class ShipScene {
   private r: THREE.WebGLRenderer; private scene = new THREE.Scene(); private cam: THREE.PerspectiveCamera; private clock = new THREE.Clock();
@@ -59,7 +59,7 @@ export class ShipScene {
   private seat: InteractDef | null = null; private seatT = 1; private seatFrom = new THREE.Vector3(); private near: InteractDef | null = null; private prompt = '';
   private zoom = 0; private zoomOn = false; private fov = 72;
   private moodId: SMood = 'park'; private cur = { R: 1, G: 0.8, B: 0.9, A: 1, exp: 1, lamp: new THREE.Color(), strip: new THREE.Color(), neon: new THREE.Color() };
-  private room = ''; private vis = new Set<string>(); private shutter = 0; private shutterT = 0; private shake = 0;
+  private room = ''; private vis = new Set<string>(); private shutR = new Map<string, number>(); private shutterT = 0; private shake = 0;
   private raf = 0; private dead = false; private paused = false; private ro: ResizeObserver; private fpsN = 0; private fpsT = 0; private t = 0; quality: Quality; private auto: boolean; private dpr = 1; private slow = 0;
   private lowerP: Promise<void> | null = null; private camBase = new THREE.Vector3();
 
@@ -173,10 +173,12 @@ export class ShipScene {
         const id = String(ud.door); let d = this.doors.get(id);
         if (!d) { const def = this.man.doors.find((x) => x.id === id)!; if (!def) continue; d = { def, leaves: [], open: 0, target: 0, idx: this.man.nav.doors.indexOf(id), lights: [], c: b2t(def.p), moving: false }; this.doors.set(id, d); this.data.doors[id] = { open: 0, locked: def.locked, label: def.label ?? id }; }
         const sv = (ud.slide as number[]) ?? [0, 0, 0];
-        d.leaves.push({ o: top, base: top.position.clone(), slide: new THREE.Vector3(sv[0], sv[2], -sv[1]) });
+        const lf: Leaf = { o: top, base: top.position.clone(), slide: new THREE.Vector3(sv[0], sv[2], -sv[1]) };
+        if (ud.axis) { const ax = ud.axis as number[]; lf.axis = new THREE.Vector3(ax[0], ax[2], -ax[1]).normalize(); lf.amt = Number(ud.amt ?? 1.6); lf.q0 = top.quaternion.clone(); }
+        d.leaves.push(lf);
       } else {
         const ax = (ud.axis as number[]) ?? [0, 0, 1];
-        this.acts.push({ o: top, kind: String(ud.act ?? 'spin'), base: top.position.clone(), baseQ: top.quaternion.clone(), axis: new THREE.Vector3(ax[0], ax[2], -ax[1]).normalize(), amt: Number(ud.amt ?? 1), v: 0, target: 0, id: String(ud.id ?? ''), spd: Number(ud.spd ?? 1) });
+        this.acts.push({ o: top, kind: String(ud.act ?? 'spin'), base: top.position.clone(), baseQ: top.quaternion.clone(), axis: new THREE.Vector3(ax[0], ax[2], -ax[1]).normalize(), amt: Number(ud.amt ?? 1), v: 0, target: 0, id: String(ud.id ?? ''), spd: Number(ud.spd ?? 1), room: String(ud.room ?? '') });
       }
     }
     // door status light materials
@@ -282,7 +284,7 @@ export class ShipScene {
       u[0].value.set(c.lamp.r, c.lamp.g, c.lamp.b).multiplyScalar(c.R * PI);
       u[1].value.set(c.strip.r, c.strip.g, c.strip.b).multiplyScalar(c.G * PI);
       u[2].value.setScalar(c.B * PI); if (this.moodId === 'alarm') u[2].value.set(1, 0.5, 0.45).multiplyScalar(c.B * PI);
-      u[3].value.setScalar(c.A * PI * fl);
+      u[3].value.setScalar(c.A * PI * fl * (1 - 0.8 * (this.shutR.get(r.id) ?? 0)));
       for (const e of r.em) {
         const lv = e.grp === 'R' ? c.R : e.grp === 'G' ? c.G : e.grp === 'B' ? c.B : c.A * fl;
         const tint = e.grp === 'R' ? c.lamp : e.grp === 'G' && (e.name === 'e_strip' || e.name === 'e_floor') ? c.strip : e.grp === 'G' && e.name === 'e_neon' ? c.neon : null;
@@ -332,6 +334,8 @@ export class ShipScene {
     if (this.seat) { const st = this.seat.stand as V3 | undefined; this.seatFrom.copy(this.camBase); if (st) { const f = this.nav.nearest(st[0], st[1], this.seat.p[2] - 1.0) ?? [st[0], st[1], this.P[2]]; this.P = [f[0], f[1], f[2]]; } this.seat = null; this.seatT = 0; this.audio.seat(false); this.setPrompt(); return; }
     const n = this.near; if (!n) return;
     if (n.kind === 'seat' || n.kind === 'bunk') { this.seatFrom.copy(this.camBase); this.seat = n; this.seatT = 0; this.yaw = Number(n.yaw ?? 0); this.pitch = n.kind === 'bunk' ? 0.5 : -0.1; this.audio.seat(true); }
+    else if (n.kind === 'door') { const d = this.doors.get(String(n.target)); if (d && !d.def.locked) { d.target = d.target > 0.5 ? 0 : 1; this.audio.hatch(); } }
+    else if (n.kind === 'locked') { this.audio.click(); this.hooks.deck(String(n.label)); }
     else if (n.kind === 'act') { for (const a of this.acts) if (a.id === n.target) { a.target = a.target > 0.5 ? 0 : 1; } this.audio.click(); if (n.sound === 'hatch') this.audio.hatch(); }
     else if (n.kind === 'shutter') this.toggleShutters();
     this.setPrompt();
@@ -340,7 +344,7 @@ export class ShipScene {
   private setPrompt() {
     let p = '';
     if (this.seat) p = this.seat.kind === 'bunk' ? 'F · KALK' : 'F · KALK';
-    else if (this.near) { const n = this.near; const on = n.kind === 'act' && this.acts.some((a) => a.id === n.target && a.target > 0.5); p = `F · ${on && n.label_on ? String(n.label_on) : n.label}`; }
+    else if (this.near) { const n = this.near; const on = (n.kind === 'act' && this.acts.some((a) => a.id === n.target && a.target > 0.5)) || (n.kind === 'door' && (this.doors.get(String(n.target))?.target ?? 0) > 0.5); p = `F · ${on && n.label_on ? String(n.label_on) : n.label}`; }
     if (p !== this.prompt) { this.prompt = p; this.hooks.prompt({ key: p ? 'F' : '', text: p.slice(4) }); }
   }
 
@@ -397,7 +401,10 @@ export class ShipScene {
       d.open = tgt > d.open ? Math.min(1, d.open + dt * sp) : Math.max(0, d.open - dt * sp * 0.8);
       if (d.open !== prev || !d.moving) {
         const e = d.open * d.open * (3 - 2 * d.open);
-        for (const l of d.leaves) l.o.position.copy(l.base).addScaledVector(l.slide, e);
+        for (const l of d.leaves) {
+          if (l.axis && l.q0) { l.o.quaternion.copy(l.q0).premultiply(new THREE.Quaternion().setFromAxisAngle(l.axis, e * (l.amt ?? 1.6))); }
+          else l.o.position.copy(l.base).addScaledVector(l.slide, e);
+        }
         d.moving = true;
       }
       if (d.idx >= 0) this.nav.doorOpen[d.idx] = d.open;
@@ -408,16 +415,18 @@ export class ShipScene {
     }
   }
   private actsStep(dt: number) {
-    const q = new THREE.Quaternion();
+    const q = new THREE.Quaternion(); const sh = new Map<string, [number, number]>();
     for (const a of this.acts) {
       if (a.kind === 'spin') { a.v += dt * a.spd * (this.moodId === 'launch' ? 2 : 1); q.setFromAxisAngle(a.axis, a.v * Math.PI * 2); a.o.quaternion.copy(a.baseQ).premultiply(q); continue; }
       const sp = a.kind === 'shutter' ? 0.45 : 1.2; const prev = a.v;
+      if (a.kind === 'shutter') { const z = sh.get(a.room) ?? [0, 0]; z[0] += a.v; z[1]++; sh.set(a.room, z); }
       a.v = a.target > a.v ? Math.min(1, a.v + dt * sp) : Math.max(0, a.v - dt * sp);
       if (a.v === prev) continue;
       const e = a.v * a.v * (3 - 2 * a.v);
       if (a.kind === 'hinge' || a.kind === 'drop') { q.setFromAxisAngle(a.axis, e * a.amt); a.o.quaternion.copy(a.baseQ).premultiply(q); }
       else { const s = (a.o.userData.slide as number[]) ?? [0, 0, 0]; a.o.position.copy(a.base).add(new THREE.Vector3(s[0], s[2], -s[1]).multiplyScalar(e)); }
     }
+    for (const [k, z] of sh) this.shutR.set(k, z[0] / z[1]);
   }
   private lightsStep() {
     // 4 nearest cabin lamps in visible rooms become real point lights (specular accents; diffuse is baked)
