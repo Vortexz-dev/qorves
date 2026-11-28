@@ -2,6 +2,7 @@ import { appById, isLocked } from './apps';
 import { toast } from '../lib/desk.svelte';
 import { sfx, setAmbientPaused, setKindAmbientPaused } from '../lib/sfx';
 import { session } from '../lib/session.svelte';
+import { locusOpen } from '../apps/locus/open.svelte';
 export interface Win { id: number; app: string; x: number; y: number; w: number; h: number; z: number; min: boolean; max: boolean; closing?: boolean; arg?: string; title?: string }
 export const wm = $state<{ wins: Win[]; core: string | null; coreClosing: boolean; coreMin: boolean; z: number; focus: number; start: boolean }>(
   { wins: [], core: null, coreClosing: false, coreMin: false, z: 10, focus: -1, start: false });
@@ -19,6 +20,7 @@ function syncWinAmbient() {
   setKindAmbientPaused('times', !timesOn);
 }
 export function openApp(id: string, arg?: string) {
+  if (id === 'lab3d') { if (!locusOpen.scene) locusOpen.scene = 'hangar'; id = 'locus'; }
   wm.start = false;
   if (isLocked(session.user, id)) { toast('Bu uygulama kilitli.'); sfx.error(); return; }
   touchRecent(id);

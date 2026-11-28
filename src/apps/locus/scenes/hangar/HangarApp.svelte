@@ -1,12 +1,12 @@
 <script lang="ts">
   // DENEYSEL 3D VİTRİN — Hangar Bay 07 · Demir Kervan. Three.js ile gerçek zamanlı, yürünebilir hangar. Gemi bilgileri canlı gemi kaydından (Docked & Loaded) okunur.
   import { onMount } from 'svelte';
-  import { HangarScene, type HotId, type HotView, type Quality, type CamMode } from './lab3d/engine';
-  import { MOODS, MOOD_ORDER, type Mood } from './lab3d/moods';
-  import { watchShip, watchShipLog, type ShipLog } from '../ship/live';
-  import { stats, part, BRAND, chassisOf, startDoc, type ShipDoc, type Engine, type Core, type TrailerDef } from '../ship/sys';
-  import { session } from '../lib/session.svelte';
-  import { wm, coreBack, openApp } from '../desktop/wm.svelte';
+  import { HangarScene, type HotId, type HotView, type Quality, type CamMode } from './engine';
+  import { MOODS, MOOD_ORDER, type Mood } from './moods';
+  import { watchShip, watchShipLog, type ShipLog } from '../../../../ship/live';
+  import { stats, part, BRAND, chassisOf, startDoc, type ShipDoc, type Engine, type Core, type TrailerDef } from '../../../../ship/sys';
+  import { session } from '../../../../lib/session.svelte';
+  import { wm, coreBack, openApp } from '../../../../desktop/wm.svelte';
 
   const isDM = session.user?.role === 'dm';
   let host: HTMLDivElement, scene: HangarScene | null = null;

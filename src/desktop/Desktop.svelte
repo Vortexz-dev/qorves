@@ -15,6 +15,7 @@
   import Window from './Window.svelte';
   import CoreShell from './CoreShell.svelte';
   import { chronLink } from '../lib/chronlink.svelte';
+  import { locusOpen } from '../apps/locus/open.svelte';
   import { notes, loadNotes, createNote, updateNote, removeNote } from '../lib/notes.svelte';
   import { loadKb, resetKb } from '../lib/kb.svelte';
   import { ask } from '../lib/confirm.svelte';
@@ -39,7 +40,7 @@
   const free = () => { for (let x = OX; ; x += GX) for (let y = OY; y <= innerHeight - 48 - GY; y += GY) if (!Object.values(pos).some((p) => p.x === x && p.y === y)) return { x, y }; };
   const taken = (q: { x: number; y: number }) => Object.values(pos).some((p) => p.x === q.x && p.y === q.y);
   $effect.pre(() => {
-    desk.forEach((a) => { const sv = user.desktop?.icons?.[a.id]; if (!pos[a.id] && sv) pos[a.id] = sv; });
+    desk.forEach((a) => { const sv = user.desktop?.icons?.[a.id] ?? (a.id === 'locus' ? user.desktop?.icons?.lab3d : undefined); if (!pos[a.id] && sv) pos[a.id] = sv; });
     desk.forEach((a, i) => { if (pos[a.id]) return; const d = { x: OX, y: OY + i * GY }; pos[a.id] = i < 6 && !taken(d) && d.y <= innerHeight - 48 - GY ? d : free()!; });
   });
   const dnotes = $derived(notes.list.filter((n) => !n.parent));
@@ -134,6 +135,14 @@
     { // Discord duyurusundan derin bağlantı: ?app=chronicles&c=kampanya&s=N
       const qp = new URLSearchParams(location.search);
       if (qp.get('app') === 'chronicles') { chronLink.c = qp.get('c') ?? ''; chronLink.s = Number(qp.get('s')) || 0; ['app', 'c', 's'].forEach((k) => qp.delete(k)); history.replaceState(null, '', location.pathname + (qp.size ? '?' + qp : '') + location.hash); setTimeout(() => openApp('chronicles'), 900); }
+      else if (qp.get('app') === 'locus' || qp.get('app') === 'lab3d') {
+        const app = qp.get('app')!;
+        const scene = app === 'lab3d' ? 'hangar' : (qp.get('scene') || '');
+        if (scene) locusOpen.scene = scene;
+        ['app', 'scene'].forEach((k) => qp.delete(k));
+        history.replaceState(null, '', location.pathname + (qp.size ? '?' + qp : '') + location.hash);
+        setTimeout(() => openApp(app), 900);
+      }
     }
     loadNotes(); loadItems();
     const stopP = startPresence(user);

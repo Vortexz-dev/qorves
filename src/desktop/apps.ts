@@ -10,7 +10,8 @@ export const APPS: AppDef[] = [
   { id: 'codex', title: 'Qorves Codex', icon: 'codex', core: true, load: safeLoad(() => import('../apps/CoreCodex.svelte')) },
   { id: 'starmap', title: 'Qorves Starmap', icon: 'starmap', core: true, load: safeLoad(() => import('../apps/CoreStarmap.svelte')) },
   { id: 'ship', title: 'Docked & Loaded', storeTitle: 'Docked & Loaded - Ship Customization', desc: 'Gemini incele ve özelleştir: hologram, iç plan, bölme fotoğrafları, dorseler ve gemi durumu. Şimdilik kayıtlı gemi: Demir Kervan.', icon: 'ship', core: true, load: safeLoad(() => import('../apps/Ship.svelte')) },
-  { id: 'lab3d', title: 'Hangar Bay 07', storeTitle: 'Hangar Bay 07 · Deneysel 3D Vitrin', desc: 'Deneysel gerçek zamanlı 3D: Demir Kervan\'ın park ettiği yörünge hangarında yürü, gemiyi incele, ışık modlarını değiştir. Gemi bilgileri canlı gemi kaydından gelir.', icon: 'lab3d', full: true, optional: true, load: safeLoad(() => import('../apps/Lab3D.svelte')) },
+  { id: 'locus', title: 'LOCUS', storeTitle: 'LOCUS · Gezilebilir Mekânlar', desc: 'Gezilebilir 3D mekânlar: sahne seç, içeri gir, aynı mekânda başkalarını gör. İlk mekânlar: Hangar Bay 07 ve (yakında) Demir Kervan iç mekânı.', icon: 'locus', full: true, optional: true, load: safeLoad(() => import('../apps/Locus.svelte')) },
+  { id: 'lab3d', title: 'Hangar Bay 07', icon: 'locus', full: true, hidden: true, load: safeLoad(() => import('../apps/Locus.svelte')) },
   { id: 'gods', title: "God's Eye", storeTitle: "God's Eye - Canlı Sahne", desc: 'Oyun masası: DM\'in kurduğu sahneyi canlı izle, jetonunu taşı, işaret bırak, ekran görüntüsü al ve not tut.', icon: 'gods', core: true, load: safeLoad(() => import('../apps/gods/GodsEye.svelte')) },
   { id: 'persona', title: 'Persona.ID', icon: 'persona', core: true, load: safeLoad(() => import('../apps/Persona.svelte')) },
   { id: 'times', title: 'Qorves Times', icon: 'times', w: 960, h: 720, optional: true, storeTitle: 'Qorves Times', desc: 'İnsan haber ağı: saha olayları, hizip bültenleri, şirket duyuruları ve reklamlar. Yüklüyse masaüstüne kısa haber bildirimi düşer.', load: safeLoad(() => import('../apps/Times.svelte')) },
@@ -33,7 +34,10 @@ export const APPS: AppDef[] = [
 ];
 export const isLocked = (u: { role?: string; lockedApps?: string[] } | null | undefined, id: string) =>
   !!u && u.role !== 'dm' && (u.lockedApps ?? []).includes(id);
-export const visibleApps = (u: { role: string; apps?: string[]; lockedApps?: string[] }) =>
-  APPS.filter((a) => !a.hidden && (!a.dmOnly || u.role === 'dm') && !isLocked(u, a.id) && (!a.optional || (u.apps ?? []).includes(a.id)));
+export const visibleApps = (u: { role: string; apps?: string[]; lockedApps?: string[] }) => {
+  const installed = new Set(u.apps ?? []);
+  if (installed.has('lab3d')) installed.add('locus');
+  return APPS.filter((a) => !a.hidden && (!a.dmOnly || u.role === 'dm') && !isLocked(u, a.id) && (!a.optional || installed.has(a.id)));
+};
 export const lockableApps = () => APPS.filter((a) => !a.hidden && !a.dmOnly);
 export const appById = (id: string) => APPS.find((a) => a.id === id)!;

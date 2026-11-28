@@ -8,15 +8,15 @@
   import { ICONS } from '../desktop/icons';
   const user = session.user!;
   import { APPS, isLocked } from '../desktop/apps';
-  const store = APPS.filter((a) => a.optional || a.storeTitle);
+  const store = APPS.filter((a) => !a.hidden && (a.optional || a.storeTitle));
   let busy = $state<Record<string, number>>({}), phase = $state<Record<string, string>>({});
-  const has = (id: string) => (user.apps ?? []).includes(id) || !!APPS.find((a) => a.id === id && !a.optional);
+  const has = (id: string) => { const apps = user.apps ?? []; if (id === 'locus') return apps.includes('locus') || apps.includes('lab3d'); return apps.includes(id) || !!APPS.find((a) => a.id === id && !a.optional); };
   async function setApps(a: string[]) { user.apps = a; await backend.patchProfile(user.uid, { apps: a }).catch(() => {}); }
   async function install(id: string) {
     if (isLocked(session.user ?? user, id)) { sfx.error(); return; }
     phase[id] = 'KURULUYOR'; sfx.click();
     for (let i = 0; i <= 20; i++) { busy[id] = i * 5; await new Promise((r) => setTimeout(r, 55)); }
-    await setApps([...(user.apps ?? []).filter((x) => x !== id), id]); if (id === 'notepad') await loadNotes(); busy[id] = 0; phase[id] = ''; sfx.granted();
+    await setApps([...(user.apps ?? []).filter((x) => x !== id && !(id === 'locus' && x === 'lab3d')), id]); if (id === 'notepad') await loadNotes(); busy[id] = 0; phase[id] = ''; sfx.granted();
   }
   async function uninstall(id: string) {
     const t = APPS.find((a) => a.id === id)!.title;
@@ -25,8 +25,8 @@
     if (!ok) return;
     phase[id] = 'KALDIRILIYOR'; busy[id] = 50; closeAppWins(id);
     if (id === 'notepad') await removeAllNotes();
-    if (wm.core === id) closeCore();
-    await setApps((user.apps ?? []).filter((x) => x !== id)); busy[id] = 0; phase[id] = ''; sfx.close();
+    if (wm.core === id || (id === 'locus' && wm.core === 'locus')) closeCore();
+    await setApps((user.apps ?? []).filter((x) => x !== id && !(id === 'locus' && x === 'lab3d'))); busy[id] = 0; phase[id] = ''; sfx.close();
   }
 </script>
 <div class="st">

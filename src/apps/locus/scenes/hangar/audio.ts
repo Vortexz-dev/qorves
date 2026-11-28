@@ -2,7 +2,7 @@
  * Hangar ortam sesi (Web Audio, prosedürel, dosya yok): reaktör uğultusu, oda tonu, uzak hidrolik/metal tıkırtıları,
  * ayak sesi, alarm klaksonu, motor ısınması. Sitenin ana ses düğmesine (master) bağlı; kapanınca tüm düğümler durur.
  */
-import { sfxBus } from '../../lib/sfx';
+import { sfxBus } from '../../../../lib/sfx';
 
 export class HangarAudio {
   private c: AudioContext | null = null; private out: GainNode | null = null; private nodes: AudioScheduledSourceNode[] = []; private timers: number[] = [];
