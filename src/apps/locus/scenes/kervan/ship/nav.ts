@@ -1,24 +1,26 @@
 // Yürüme ızgarası: 5 cm hücre, hücre başına en çok 3 zemin yüksekliği (≥1,72 m tavan boşluğu), kapı kanadı hücreleri.
 export class Nav {
   floors: Int16Array; door: Uint8Array; nx: number; ny: number; cell: number; x0: number; y0: number; doorIds: string[];
-  doorOpen: Float32Array;
-  constructor(buf: ArrayBuffer, m: { cell: number; x0: number; y0: number; nx: number; ny: number; doors: string[] }) {
+  doorOpen: Float32Array; doorZ: Float32Array;
+  constructor(buf: ArrayBuffer, m: { cell: number; x0: number; y0: number; nx: number; ny: number; doors: string[] }, doorFloor: Record<string, number> = {}) {
     this.nx = m.nx; this.ny = m.ny; this.cell = m.cell; this.x0 = m.x0; this.y0 = m.y0; this.doorIds = m.doors;
     const n = m.nx * m.ny; this.floors = new Int16Array(buf, 0, n * 3); this.door = new Uint8Array(buf, n * 6, n);
     this.doorOpen = new Float32Array(m.doors.length + 1);
+    this.doorZ = Float32Array.from(m.doors, (id) => doorFloor[id] ?? 0);
   }
   /** floor height (m) at blender (x,y) nearest to z within [z-down, z+up]; NaN if none / blocked */
   floorAt(x: number, y: number, z: number, up = 0.46, down = 0.6): number {
     const ix = Math.floor((x - this.x0) / this.cell), iy = Math.floor((y - this.y0) / this.cell);
     if (ix < 0 || iy < 0 || ix >= this.nx || iy >= this.ny) return NaN;
     const c = iy * this.nx + ix; const d = this.door[c];
-    if (d && this.doorOpen[d - 1] < 0.85) return NaN;
     let best = NaN, bd = 1e9;
     for (let k = 0; k < 3; k++) {
       const h = this.floors[c * 3 + k]; if (h === -32768) break;
       const f = h / 100; const dz = f - z;
       if (dz <= up && dz >= -down && Math.abs(dz) < bd) { bd = Math.abs(dz); best = f; }
     }
+    // door-leaf cells block only on the door's own deck level (lower hatches share x/y with upper-deck rooms)
+    if (d && this.doorOpen[d - 1] < 0.85 && Math.abs(best - this.doorZ[d - 1]) < 0.7) return NaN;
     return best;
   }
   /** a body of radius r can stand at (x,y): centre floor + 8 ring samples. returns floor z or NaN */

@@ -75,8 +75,8 @@ export function makeCone(a: AnchorDef, color: THREE.Color) {
   const g = new THREE.CylinderGeometry(r0, r1, len, 32, 1, true); g.translate(0, -len / 2, 0);
   const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     uniforms: { uCol: { value: color }, uI: { value: Number(a.i ?? 0.06) }, uLen: { value: len }, uLvl: { value: 1 } },
-    vertexShader: `varying vec3 vN; varying vec3 vV; varying float vH; uniform float uLen; void main(){ vH = -position.y / uLen; vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `uniform vec3 uCol; uniform float uI; uniform float uLvl; varying vec3 vN; varying vec3 vV; varying float vH; void main(){ float f = pow(abs(dot(normalize(vN), normalize(vV))), 2.0); float a = f * (1.0 - vH) * smoothstep(0.0, 0.08, vH) * uI * uLvl; gl_FragColor = vec4(uCol * a, a); }` });
+    vertexShader: `varying vec3 vN; varying vec3 vV; varying float vH; varying float vD; uniform float uLen; void main(){ vH = -position.y / uLen; vec4 mv = modelViewMatrix * vec4(position,1.0); vD = length(mv.xyz); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform vec3 uCol; uniform float uI; uniform float uLvl; varying vec3 vN; varying vec3 vV; varying float vH; varying float vD; void main(){ float f = pow(abs(dot(normalize(vN), normalize(vV))), 2.0); float a = f * (1.0 - vH) * smoothstep(0.0, 0.08, vH) * uI * uLvl; a *= smoothstep(0.6, 3.0, vD); a = min(a, 0.3); gl_FragColor = vec4(uCol * a, a); }` });
   const mesh = new THREE.Mesh(g, m); mesh.position.copy(b2t(a.p)); const d = b2t(a.d).normalize();
   mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), d); mesh.renderOrder = 7; mesh.userData.room = a.room;
   return mesh;

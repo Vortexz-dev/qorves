@@ -88,7 +88,7 @@ export class ShipScene {
     P(0.05, 'MALZEME KÜTÜPHANESİ');
     await this.lib.preload((f) => P(0.05 + f * 0.3, 'MALZEME KÜTÜPHANESİ'));
     if (this.dead) return;
-    this.nav = new Nav(await navP, this.man.nav);
+    this.nav = new Nav(await navP, this.man.nav, Object.fromEntries(this.man.doors.map((d) => [d.id, d.p[2] - 1.0])));
     for (const [id, def] of Object.entries(this.man.rooms)) {
       const u = newRoomU(); u.floorY.value = def.box[4] < 2.6 ? 0 : 2.8;
       this.rooms.set(id, { id, u, objs: [], em: [], mats: [], env: null, loaded: false, flick: 1, flickOn: false, vis: true, glass: false });
@@ -141,7 +141,9 @@ export class ShipScene {
   }
 
   private setupDeck(root: THREE.Group) {
-    const meta = (o: THREE.Object3D) => { let n: THREE.Object3D | null = o; while (n && !/^(ST|EM|GL|SCR|DOOR|DL|DYN|BL)_/.test(n.name)) n = n.parent; return n; };
+    const RE = /^(ST|EM|GL|SCR|DOOR|DL|DYN|BL)_/;
+    // multi-material nodes load as Group + one Mesh per primitive (all named alike): take the OUTERMOST match, it carries the extras
+    const meta = (o: THREE.Object3D) => { let n: THREE.Object3D | null = o; while (n && !RE.test(n.name)) n = n.parent; while (n?.parent && RE.test(n.parent.name)) n = n.parent; return n; };
     const dyn: THREE.Object3D[] = [];
     root.updateMatrixWorld(true);
     root.traverse((o) => {
@@ -288,7 +290,7 @@ export class ShipScene {
       for (const e of r.em) {
         const lv = e.grp === 'R' ? c.R : e.grp === 'G' ? c.G : e.grp === 'B' ? c.B : c.A * fl;
         const tint = e.grp === 'R' ? c.lamp : e.grp === 'G' && (e.name === 'e_strip' || e.name === 'e_floor') ? c.strip : e.grp === 'G' && e.name === 'e_neon' ? c.neon : null;
-        e.m.color.copy(e.col); if (tint) e.m.color.multiply(tint); e.m.color.multiplyScalar(0.15 + lv * 1.9);
+        e.m.color.copy(e.col); if (tint) e.m.color.multiply(tint); e.m.color.multiplyScalar(0.15 + lv * (e.grp === 'R' ? 1.4 : 1.9));
       }
     }
     this.r.toneMappingExposure = c.exp; this.screens.setLevel(Math.min(1.2, 0.55 + c.B * 0.6));

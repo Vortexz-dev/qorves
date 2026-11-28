@@ -1,0 +1,16 @@
+Demir Kervan v2 interior: third-party assets
+
+All geometry is original: built procedurally in Blender (bpy) for this project. No third-party 3D models are used.
+
+PBR texture sources (CC0 1.0, public domain):
+- ambientCG (https://ambientcg.com): Metal038, Plastic006, Metal032, Metal062C, Metal046B, Metal048A, Metal008, Metal049A, DiamondPlate008C, MetalWalkway014, Rubber004, Leather037, Fabric030, PaintedMetal016
+- Poly Haven (https://polyhaven.com): dark_wood (CC0)
+- Exterior rock field (rocks.glb, from M2): Poly Haven dark_rock texture (CC0)
+
+Fonts used to bake labels and decals (SIL Open Font License 1.1):
+- Barlow Condensed, Saira Semi Condensed, IBM Plex Mono, Chakra Petch
+
+Sound: synthesized at runtime with Web Audio. No samples.
+
+Runtime libraries: three.js (MIT), Basis Universal KTX2 transcoder (Binomial, Apache 2.0, public/locus/basis), meshoptimizer decoder (MIT, Arseny Kapoulkine).
+Textures were converted/combined into packed maps (colour / normal / ORM) and compressed to KTX2 for this project; lightmaps and decals are baked here.
