@@ -53,7 +53,7 @@ export class ShipScene {
   man!: Manifest; private nav!: Nav; private rooms = new Map<string, Room>(); private doors = new Map<string, Door>(); private acts: Act[] = [];
   private screens = new ScreenSys(); private steam!: Steam; private dust = new Dust(); private fxObjs: THREE.Object3D[] = []; private flows: THREE.ShaderMaterial[] = []; private holos: THREE.Object3D[] = [];
   private blinks: { m: THREE.MeshBasicMaterial; col: THREE.Color; ph: number; rate: number; room: string }[] = [];
-  private glassM!: THREE.MeshPhysicalMaterial; private pool: THREE.SpotLight[] = []; private poolL: (Manifest['lights'][number] | null)[] = []; private lightT = 0; private hemi!: THREE.HemisphereLight; private scrPos: [number, number, number][] = []; private magenta = false;
+  private glassM!: THREE.MeshPhysicalMaterial; private pool: THREE.SpotLight[] = []; private poolL: (Manifest['lights'][number] | null)[] = []; private lightT = 0; private hemi!: THREE.HemisphereLight; private scrPos: [number, number, number][] = []; private magenta = new URLSearchParams(location.search).has('magenta');
   private sky!: THREE.Mesh; private planet!: THREE.Group; private rocks: RockField | null = null; private sunV = { value: new THREE.Vector3() }; private sunW = new THREE.Vector3(-0.5, 0.5, -0.7).normalize();
   private audio = new CockpitAudio(); data: ShipData;
   // player (blender coords)
@@ -166,7 +166,11 @@ export class ShipScene {
       } else if (nm.startsWith('EM_') || nm.startsWith('DL_') || nm.startsWith('BL_') || ud.blink) {
         const nmats = mats.map((x) => this.emMat(x.name, room, nm, ud));
         m.material = nmats.length === 1 ? nmats[0] : nmats; room.objs.push(m);
-      } else if (nm.startsWith('GL_')) { m.material = this.magenta ? new THREE.MeshBasicMaterial({ color: '#00ff00', side: THREE.DoubleSide }) : this.glassM; m.renderOrder = 6; room.objs.push(m); room.glass = true; }
+      } else if (nm.startsWith('GL_')) {
+        // v3: grow every glass pane 2 cm per side under its frame so no sliver between glass and frame can show space
+        const g = m.geometry; g.computeBoundingBox(); const bb = g.boundingBox!; const c = bb.getCenter(new THREE.Vector3()); const sz = bb.getSize(new THREE.Vector3());
+        g.translate(-c.x, -c.y, -c.z); g.scale(1 + 0.04 / Math.max(sz.x, 0.04), 1 + 0.04 / Math.max(sz.y, 0.04), 1 + 0.04 / Math.max(sz.z, 0.04)); g.translate(c.x, c.y, c.z);
+        m.material = this.magenta ? new THREE.MeshBasicMaterial({ color: '#00ff00', side: THREE.DoubleSide }) : this.glassM; m.renderOrder = 6; room.objs.push(m); room.glass = true; }
       else if (nm.startsWith('SCR_')) { const wp = m.getWorldPosition(new THREE.Vector3()); this.scrPos.push([wp.x, wp.y, wp.z]); const id = Number(nm.slice(4)); const def = this.man.screens.find((s) => s.id === id); if (def) this.screens.add(def, m); room.objs.push(m); }
       else if (nm.startsWith('DYN_') && ud.screen !== undefined) {
         const def = this.man.screens.find((s) => s.id === Number(ud.screen)); if (def) this.screens.add(def, m);

@@ -10,12 +10,12 @@ PBR texture sources (CC0 1.0, public domain):
 Fonts used to bake labels and decals (SIL Open Font License 1.1):
 - Barlow Condensed, Saira Semi Condensed, IBM Plex Mono, Chakra Petch
 
-Sound: synthesized at runtime with Web Audio. No samples.
+Sound (v3): all synthesized at runtime with Web Audio, no samples, original to this project: low engine hum bed, positional (HRTF panner) pipe-pressure hiss at valves, door open/close, console clicks/beeps.
 
 Runtime libraries: three.js (MIT), Basis Universal KTX2 transcoder (Binomial, Apache 2.0, public/locus/basis), meshoptimizer decoder (MIT, Arseny Kapoulkine).
-Textures were converted/combined into packed maps (colour / normal / ORM) and compressed to KTX2 for this project; lightmaps and decals are baked here.
+Textures were converted/combined into packed maps (colour / normal / ORM) and compressed to KTX2 for this project; paint/plastic/rubber maps (v3) are procedurally generated here (tex3clean.py); decals are baked here.
 
 Runtime libraries: three.js (MIT), meshoptimizer decoder (MIT), Basis Universal KTX2 transcoder (Apache-2.0, in /locus/basis).
-Lightmaps, masks and all textures were processed and compressed by Qorves tooling (Blender Cycles bake, KTX2 via toktx).
+v3: lighting is real-time three.js (no baked lightmaps). All textures processed and compressed by Qorves tooling (KTX2 via toktx).
 Exterior rock field (/locus/kervan/rocks.glb): original geometry, Poly Haven dark_rock texture (CC0).
 Planet, sky and nebula: procedural shaders written for this project.
