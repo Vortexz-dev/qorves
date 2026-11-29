@@ -98,8 +98,8 @@ export function makeFlow(a: AnchorDef) {
 /** holographic projection (living table / cockpit): rotating wire ship + rings, additive */
 export function makeHolo(a: AnchorDef) {
   const grp = new THREE.Group(); grp.position.copy(b2t(a.p)); grp.userData.room = a.room;
-  const col = new THREE.Color(0.35, 0.85, 1.0);
-  const mat = new THREE.MeshBasicMaterial({ color: col, wireframe: true, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false });
+  const col = new THREE.Color(0.12, 0.42, 0.62);  // v4: dimmer cyan, bloom no longer turns it into a white floating pane
+  const mat = new THREE.MeshBasicMaterial({ color: col, wireframe: true, transparent: true, opacity: 0.32, blending: THREE.AdditiveBlending, depthWrite: false });
   const body = new THREE.Group();
   const hull = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.07, 0.42, 3, 2, 6), mat); hull.position.y = 0.14; body.add(hull);
   const nose = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.16, 6, 1), mat); nose.rotation.x = -Math.PI / 2; nose.position.set(0, 0.14, -0.29); body.add(nose);

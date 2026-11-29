@@ -27,7 +27,7 @@ export class ArmMFDs {
       const s1 = seg(0.017), s2 = seg(0.014), j1 = joint(), j2 = joint();
       const cv = document.createElement('canvas'); cv.width = 512; cv.height = 320; const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
       const scr = new THREE.Group();
-      const W = 0.34, H = 0.215;
+      const W = 0.3, H = 0.19;
       const bez = new THREE.Mesh(new THREE.BoxGeometry(W + 0.03, H + 0.03, 0.026), this.dark); bez.position.z = -0.014; scr.add(bez);
       const face = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false })); face.position.z = 0.0005; scr.add(face);
       const hub = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.03), this.metal); hub.position.z = -0.04; scr.add(hub);
@@ -40,9 +40,9 @@ export class ArmMFDs {
       arms.push({ base: b2t(base), stow: S, dep: D, bend: b2t(bend), qs, qd, seg1: s1, seg2: s2, j1, j2, scr, kind, cv, tex });
     };
     // left (systems), right (scanner), overhead (nav/attitude)
-    mk('sys', [x - 0.36, y - 0.18, z - 0.55], [x - 0.36, y - 0.02, z - 0.42], [x - 0.36, y + 0.46, z - 0.08], [-0.12, 0.05, 0.0], [-1, 0, 0]);
-    mk('scan', [x + 0.36, y - 0.18, z - 0.55], [x + 0.36, y - 0.02, z - 0.42], [x + 0.36, y + 0.46, z - 0.08], [0.12, 0.05, 0.0], [1, 0, 0]);
-    mk('nav', [x, y + 0.1, z + 0.68], [x, y + 0.18, z + 0.62], [x, y + 0.5, z + 0.24], [0, -0.05, 0.12], [0, 0, -1]);
+    mk('sys', [x - 0.36, y - 0.18, z - 0.55], [x - 0.36, y - 0.02, z - 0.42], [x - 0.5, y + 0.5, z - 0.15], [-0.12, 0.05, 0.0], [-1, 0, 0]);
+    mk('scan', [x + 0.36, y - 0.18, z - 0.55], [x + 0.36, y - 0.02, z - 0.42], [x + 0.5, y + 0.5, z - 0.15], [0.12, 0.05, 0.0], [1, 0, 0]);
+    mk('nav', [x, y + 0.1, z + 0.68], [x, y + 0.18, z + 0.62], [x, y + 0.56, z + 0.36], [0, -0.05, 0.12], [0, 0, -1]);
     const rig: Rig = { seat: label, eye, arms, t: 0, target: 0, grp }; this.rigs.push(rig); this.pose(rig); return rig;
   }
   set(seatLabel: string | null) { for (const r of this.rigs) { const tg = r.seat === seatLabel ? 1 : 0; if (tg !== r.target) { r.target = tg; this.onMove(tg === 1); } } }
