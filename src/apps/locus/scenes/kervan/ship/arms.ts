@@ -42,7 +42,7 @@ export class ArmMFDs {
     // left (systems), right (scanner), overhead (nav/attitude)
     mk('sys', [x - 0.36, y - 0.18, z - 0.55], [x - 0.36, y - 0.02, z - 0.42], [x - 0.36, y + 0.46, z - 0.08], [-0.12, 0.05, 0.0], [-1, 0, 0]);
     mk('scan', [x + 0.36, y - 0.18, z - 0.55], [x + 0.36, y - 0.02, z - 0.42], [x + 0.36, y + 0.46, z - 0.08], [0.12, 0.05, 0.0], [1, 0, 0]);
-    mk('nav', [x, y + 0.1, z + 0.78], [x, y + 0.2, z + 0.72], [x, y + 0.5, z + 0.24], [0, -0.05, 0.12], [0, 0, -1]);
+    mk('nav', [x, y + 0.1, z + 0.68], [x, y + 0.18, z + 0.62], [x, y + 0.5, z + 0.24], [0, -0.05, 0.12], [0, 0, -1]);
     const rig: Rig = { seat: label, eye, arms, t: 0, target: 0, grp }; this.rigs.push(rig); this.pose(rig); return rig;
   }
   set(seatLabel: string | null) { for (const r of this.rigs) { const tg = r.seat === seatLabel ? 1 : 0; if (tg !== r.target) { r.target = tg; this.onMove(tg === 1); } } }

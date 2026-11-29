@@ -106,6 +106,6 @@ export function makeHolo(a: AnchorDef) {
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.002, 4, 64), mat); ring.rotation.x = Math.PI / 2; ring.position.y = 0.02; body.add(ring);
   const ring2 = ring.clone(); ring2.scale.setScalar(0.7); ring2.position.y = 0.05; body.add(ring2);
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.24, 0.3, 24, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.06, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-  beam.position.y = 0.15; grp.add(beam); grp.add(body); grp.userData.spin = body; grp.renderOrder = 9;
+  beam.position.y = 0.15; beam.visible = false; /* v4: the faint cone read as a floating glass pane */ grp.add(body); grp.userData.spin = body; grp.renderOrder = 9;
   return grp;
 }
