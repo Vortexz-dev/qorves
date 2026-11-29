@@ -19,7 +19,8 @@ import { CockpitAudio } from '../audio';
 import { MatLib, newRoomU, type RoomU } from './materials';
 import { Nav } from './nav';
 import { ScreenSys, type ShipData } from './screens';
-import { Steam, Dust, makeCone, makeFlow, makeHolo } from './fx';
+import { Steam, Dust, makeFlow, makeHolo } from './fx';
+const NPOOL = 14, NSHADOW = 2, LK = 0.55;
 import { SMOODS, type SMood } from './moods';
 import { b2t, type Manifest, type DoorDef, type InteractDef, type V3, type Grp } from './types';
 
@@ -29,7 +30,7 @@ export interface Prompt { key: string; text: string }
 const BASE = import.meta.env.BASE_URL + 'locus/';
 const DIR = 'kervan2/';
 const Grade = {
-  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uVig: { value: 0.34 }, uGrain: { value: 0.018 }, uCA: { value: 0.0007 } },
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uVig: { value: 0.34 }, uGrain: { value: 0.0 }, uCA: { value: 0.0003 } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
   fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime; uniform float uVig; uniform float uGrain; uniform float uCA; varying vec2 vUv;
   float h(vec2 p){ vec2 q = p + floor(uTime * 24.0) * vec2(5.588, 3.111); return fract(52.9829189 * fract(dot(q, vec2(0.06711056, 0.00583715)))); }
@@ -50,7 +51,7 @@ export class ShipScene {
   man!: Manifest; private nav!: Nav; private rooms = new Map<string, Room>(); private doors = new Map<string, Door>(); private acts: Act[] = [];
   private screens = new ScreenSys(); private steam!: Steam; private dust = new Dust(); private fxObjs: THREE.Object3D[] = []; private flows: THREE.ShaderMaterial[] = []; private holos: THREE.Object3D[] = [];
   private blinks: { m: THREE.MeshBasicMaterial; col: THREE.Color; ph: number; rate: number; room: string }[] = [];
-  private glassM!: THREE.MeshPhysicalMaterial; private pool: THREE.PointLight[] = [];
+  private glassM!: THREE.MeshPhysicalMaterial; private pool: THREE.SpotLight[] = []; private poolL: (Manifest['lights'][number] | null)[] = []; private lightT = 0; private hemi!: THREE.HemisphereLight; private scrPos: [number, number, number][] = []; private magenta = false;
   private sky!: THREE.Mesh; private planet!: THREE.Group; private rocks: RockField | null = null; private sunV = { value: new THREE.Vector3() }; private sunW = new THREE.Vector3(-0.5, 0.5, -0.7).normalize();
   private audio = new CockpitAudio(); data: ShipData;
   // player (blender coords)
@@ -66,7 +67,7 @@ export class ShipScene {
   constructor(private host: HTMLElement, private hooks: Hooks, opts: { quality: 'auto' | Quality; data: ShipData }) {
     this.auto = opts.quality === 'auto'; this.quality = opts.quality === 'low' ? 'low' : 'high'; this.data = opts.data;
     const r = (this.r = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false }));
-    r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1; r.info.autoReset = false; r.setClearColor('#000000');
+    r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1; r.info.autoReset = false; r.setClearColor('#000000'); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;outline:none'; r.domElement.tabIndex = 0; host.appendChild(r.domElement);
     this.cam = new THREE.PerspectiveCamera(this.fov, 1, 0.03, 6000); this.cam.rotation.order = 'YXZ';
     this.pmrem = new THREE.PMREMGenerator(r);
@@ -107,10 +108,14 @@ export class ShipScene {
     this.planet = makePlanet(this.sunW); this.scene.add(this.planet);
     const rocksG = await rocksP;
     if (rocksG) { const geos: THREE.BufferGeometry[] = []; let base: THREE.MeshStandardMaterial | null = null; rocksG.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { geos.push(m.geometry); base ??= m.material as THREE.MeshStandardMaterial; } }); if (base && geos.length) { this.rocks = makeRocks(geos, rockMaterial(base, this.sunV)); this.scene.add(this.rocks.group); } }
-    this.steam = new Steam(this.man.anchors); this.scene.add(this.steam.pts); this.steam.onBurst = (room) => { if (room === this.room) this.audio.steam(1); };
+    this.steam = new Steam(this.man.anchors); this.scene.add(this.steam.pts); this.steam.onBurst = (room, pos) => { if (this.vis.has(room)) this.audio.steamAt([pos.x, pos.y, pos.z], 1); };
     this.scene.add(this.dust.pts);
-    for (let i = 0; i < 4; i++) { const l = new THREE.PointLight(0xffffff, 0, 6, 2); this.pool.push(l); this.scene.add(l); }
-    this.addFx('U'); this.addFx('X');
+    // real-time lighting: fixed pool of spot lights (no shader recompiles), 2 shadow casters; per-room masks stop light bleeding through walls
+    for (let i = 0; i < NPOOL; i++) { const l = new THREE.SpotLight(0xffffff, 0, 7.5, 1.3, 0.85, 2); if (i < NSHADOW) { l.castShadow = true; l.shadow.mapSize.set(1024, 1024); l.shadow.bias = -0.0004; l.shadow.normalBias = 0.02; l.shadow.radius = 4; l.shadow.camera.near = 0.05; l.shadow.camera.far = 8; } this.pool.push(l); this.poolL.push(null); this.scene.add(l); this.scene.add(l.target); }
+    this.hemi = new THREE.HemisphereLight(0xb8c4d0, 0x2a2622, 0.12); this.scene.add(this.hemi); const sun = new THREE.DirectionalLight(0xfff0dc, 2.6); sun.position.copy(this.sunW).multiplyScalar(50); this.scene.add(sun); this.rooms.get('ext')?.u && (this.rooms.get('ext')!.u.sun.value = 1);
+    this.magenta = new URLSearchParams(location.search).has('magenta');
+    if (this.magenta) { this.r.setClearColor('#ff00ff'); (this.sky as THREE.Mesh).material = new THREE.MeshBasicMaterial({ color: '#ff00ff', side: THREE.BackSide, depthWrite: false, depthTest: false }); this.planet.visible = false; this.glassM = this.glassM; }
+    this.addFx('U'); this.addFx('X'); this.initEmitters();
     const s = this.man.spawn; const sp = this.nav.nearest(s.p[0], s.p[1], s.p[2]) ?? s.p; this.P = [sp[0], sp[1], sp[2]]; this.eyeZ = this.P[2] + this.eyeH; this.yaw = s.yaw;
     this.updateRoom(true); this.applyMood(true);
     this.buildPost(); this.resize();
@@ -120,7 +125,7 @@ export class ShipScene {
     this.screens.drawAll(this.dataNow());
     this.loop(); this.hooks.ready();
     // lower deck in the background
-    if (this.man.decks.L) this.lowerP = this.loadDeck('L', () => {}).then(() => { if (this.dead) return; this.addFx('L'); this.captureEnvs(['L']); this.updateRoom(true); this.hooks.deck('ALT GÜVERTE HAZIR'); }).catch((e) => console.warn('lower deck', e));
+    if (this.man.decks.L) this.lowerP = this.loadDeck('L', () => {}).then(() => { if (this.dead) return; this.addFx('L'); this.initEmitters(); this.captureEnvs(['L']); this.updateRoom(true); this.hooks.deck('ALT GÜVERTE HAZIR'); }).catch((e) => console.warn('lower deck', e));
   }
 
   private async loadDeck(dk: 'U' | 'L' | 'X', onP: (f: number) => void) {
@@ -152,21 +157,21 @@ export class ShipScene {
       const roomId = String(ud.room ?? 'living'); const room = this.rooms.get(roomId) ?? this.rooms.get('living')!;
       const mats = (Array.isArray(m.material) ? m.material : [m.material]) as THREE.Material[];
       if (nm.startsWith('ST_')) {
-        const ru = room.u.lm.value ? room.u : null;
+        const ru = room.u; m.castShadow = true; m.receiveShadow = true;
         const nmats = mats.map((x) => { const mm = this.lib.get(x.name, room.id, ru) as THREE.MeshStandardMaterial; if (!room.mats.includes(mm)) room.mats.push(mm); return mm; });
         m.material = nmats.length === 1 ? nmats[0] : nmats; m.matrixAutoUpdate = false; m.updateMatrix(); room.objs.push(m);
       } else if (nm.startsWith('EM_') || nm.startsWith('DL_') || nm.startsWith('BL_') || ud.blink) {
         const nmats = mats.map((x) => this.emMat(x.name, room, nm, ud));
         m.material = nmats.length === 1 ? nmats[0] : nmats; room.objs.push(m);
-      } else if (nm.startsWith('GL_')) { m.material = this.glassM; m.renderOrder = 6; room.objs.push(m); room.glass = true; }
-      else if (nm.startsWith('SCR_')) { const id = Number(nm.slice(4)); const def = this.man.screens.find((s) => s.id === id); if (def) this.screens.add(def, m); room.objs.push(m); }
+      } else if (nm.startsWith('GL_')) { m.material = this.magenta ? new THREE.MeshBasicMaterial({ color: '#00ff00', side: THREE.DoubleSide }) : this.glassM; m.renderOrder = 6; room.objs.push(m); room.glass = true; }
+      else if (nm.startsWith('SCR_')) { const wp = m.getWorldPosition(new THREE.Vector3()); this.scrPos.push([wp.x, wp.y, wp.z]); const id = Number(nm.slice(4)); const def = this.man.screens.find((s) => s.id === id); if (def) this.screens.add(def, m); room.objs.push(m); }
       else if (nm.startsWith('DYN_') && ud.screen !== undefined) {
         const def = this.man.screens.find((s) => s.id === Number(ud.screen)); if (def) this.screens.add(def, m);
         if (!dyn.includes(top)) dyn.push(top); room.objs.push(m);
       }
       else if (nm.startsWith('DOOR_') || nm.startsWith('DYN_')) {
-        const nmats = mats.map((x) => { const mm = this.lib.get(x.name, room.id, null) as THREE.MeshStandardMaterial; if (!room.mats.includes(mm)) room.mats.push(mm); return mm; });
-        m.material = nmats.length === 1 ? nmats[0] : nmats; if (!dyn.includes(top)) dyn.push(top); room.objs.push(m);
+        const nmats = mats.map((x) => { const mm = this.lib.get(x.name, room.id, room.u) as THREE.MeshStandardMaterial; if (!room.mats.includes(mm)) room.mats.push(mm); return mm; });
+        m.material = nmats.length === 1 ? nmats[0] : nmats; m.castShadow = true; m.receiveShadow = true; if (!dyn.includes(top)) dyn.push(top); room.objs.push(m);
       }
     });
     for (const top of dyn) {
@@ -199,14 +204,20 @@ export class ShipScene {
     for (const a of this.man.anchors) {
       const rd = this.man.rooms[a.room]; if (!rd || rd.deck !== dk) continue;
       let o: THREE.Object3D | null = null;
-      if (a.kind === 'cone') o = makeCone(a, new THREE.Color(...((a.color as V3) ?? [1, 0.86, 0.68])));
-      else if (a.kind === 'flow') { const f = makeFlow(a); this.flows.push(f.material as THREE.ShaderMaterial); o = f; }
+      if (a.kind === 'flow') { const f = makeFlow(a); this.flows.push(f.material as THREE.ShaderMaterial); o = f; }
       else if (a.kind === 'holo') { o = makeHolo(a); this.holos.push(o); }
       else if (a.kind === 'flicker') { const r = this.rooms.get(a.room); if (r) r.flickOn = true; }
       if (o) { o.userData.room = a.room; this.fxObjs.push(o); this.scene.add(o); }
     }
   }
 
+  private emitDone = new Set<string>();
+  private initEmitters() {
+    const hiss: [number, number, number][] = [];
+    for (const a of this.man.anchors) if ((a.kind === 'steam' || a.kind === 'hiss') && !this.emitDone.has(JSON.stringify(a.p)) && this.rooms.get(a.room)?.loaded) { this.emitDone.add(JSON.stringify(a.p)); const v = b2t(a.p); hiss.push([v.x, v.y, v.z]); }
+    const cons = this.scrPos.filter((p) => !this.emitDone.has(p.join())); cons.forEach((p) => this.emitDone.add(p.join()));
+    this.audio.setEmitters(hiss, cons);
+  }
   private captureEnvs(decks: string[]) {
     const rt = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType });
     const cc = new THREE.CubeCamera(0.05, 3000, rt); this.scene.add(cc);
@@ -214,7 +225,7 @@ export class ShipScene {
     this.rooms.forEach((r) => this.showRoom(r, true));
     for (const r of this.rooms.values()) {
       const def = this.man.rooms[r.id]; if (!decks.includes(def.deck) || r.id === 'ext' || !r.loaded) continue;
-      const b = def.box; cc.position.copy(b2t([(b[0] + b[1]) / 2, (b[2] + b[3]) / 2, b[4] + 1.5]));
+      const b = def.box; cc.position.copy(b2t([(b[0] + b[1]) / 2, (b[2] + b[3]) / 2, b[4] + 1.5])); this.assignLights(r.id, cc.position, new Set([r.id]));
       cc.update(this.r, this.scene);
       r.env?.dispose(); r.env = this.pmrem.fromCubemap(rt.texture).texture;
       for (const m of r.mats) { m.envMap = r.env; m.needsUpdate = true; }
@@ -222,7 +233,7 @@ export class ShipScene {
     const ext = this.rooms.get('ext'); const cock = this.rooms.get('cockpit');
     if (ext && cock?.env) for (const m of ext.mats) { m.envMap = cock.env; m.needsUpdate = true; }
     this.glassM.envMap = cock?.env ?? null;
-    this.scene.remove(cc); rt.dispose();
+    this.scene.remove(cc); rt.dispose(); this.lightT = 0;
     this.rooms.forEach((r) => this.showRoom(r, saved.get(r.id) ?? true));
   }
   private showRoom(r: Room, on: boolean) { if (r.vis === on) return; r.vis = on; for (const o of r.objs) o.visible = on; }
@@ -234,7 +245,7 @@ export class ShipScene {
     c.addPass(new RenderPass(this.scene, this.cam));
     if (this.quality === 'high') {
       const g = (this.gtao = new GTAOPass(this.scene, this.cam, w, h));
-      g.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.4, thickness: 1.2, scale: 1.0, samples: 12 }); g.updatePdMaterial({ radius: 6, rings: 2, samples: 12 }); g.blendIntensity = 0.75; c.addPass(g);
+      g.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.4, thickness: 1.2, scale: 1.0, samples: 12 }); g.updatePdMaterial({ radius: 6, rings: 2, samples: 12 }); g.blendIntensity = 1.0; c.addPass(g);
     }
     c.addPass(new ShaderPass(Sanitize));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.5, 0.6, 0.9); c.addPass(this.bloom);
@@ -264,10 +275,10 @@ export class ShipScene {
     this.room = id; this.data.room = id;
     const vis = this.neighbours(id); for (const n of [...vis]) for (const m of this.neighbours(n)) if (this.man.rooms[m]?.deck === this.man.rooms[id]?.deck) vis.add(m);
     let glass = false; for (const v of vis) if (this.rooms.get(v)?.glass) glass = true;
-    if (glass) vis.add('ext');
+    if (glass && !this.magenta) vis.add('ext');
     this.vis = vis; this.rooms.forEach((r) => this.showRoom(r, vis.has(r.id)));
     for (const o of this.fxObjs) o.visible = vis.has(String(o.userData.room));
-    this.sky.visible = this.planet.visible = glass; if (this.rocks) this.rocks.group.visible = glass;
+    this.sky.visible = glass || this.magenta; this.planet.visible = glass && !this.magenta; if (this.rocks) this.rocks.group.visible = glass;
     this.audio.setRoom(this.man.rooms[id]?.audio ?? ''); this.hooks.room(this.man.rooms[id]?.name ?? '');
   }
 
@@ -336,7 +347,7 @@ export class ShipScene {
     if (this.seat) { const st = this.seat.stand as V3 | undefined; this.seatFrom.copy(this.camBase); if (st) { const f = this.nav.nearest(st[0], st[1], this.seat.p[2] - 1.0) ?? [st[0], st[1], this.P[2]]; this.P = [f[0], f[1], f[2]]; } this.seat = null; this.seatT = 0; this.audio.seat(false); this.setPrompt(); return; }
     const n = this.near; if (!n) return;
     if (n.kind === 'seat' || n.kind === 'bunk') { this.seatFrom.copy(this.camBase); this.seat = n; this.seatT = 0; this.yaw = Number(n.yaw ?? 0); this.pitch = n.kind === 'bunk' ? 0.5 : -0.1; this.audio.seat(true); }
-    else if (n.kind === 'door') { const d = this.doors.get(String(n.target)); if (d && !d.def.locked) { d.target = d.target > 0.5 ? 0 : 1; this.audio.hatch(); } }
+    else if (n.kind === 'door') { const d = this.doors.get(String(n.target)); if (d && !d.def.locked) { d.target = d.target > 0.5 ? 0 : 1; this.audio.doorAt([d.c.x, d.c.y, d.c.z], d.target > 0.5, true); } }
     else if (n.kind === 'locked') { this.audio.click(); this.hooks.deck(String(n.label)); }
     else if (n.kind === 'act') { for (const a of this.acts) if (a.id === n.target) { a.target = a.target > 0.5 ? 0 : 1; } this.audio.click(); if (n.sound === 'hatch') this.audio.hatch(); }
     else if (n.kind === 'shutter') this.toggleShutters();
@@ -398,7 +409,7 @@ export class ShipScene {
       const p = d.def.p; const dz = this.P[2] - (p[2] - 1.0);
       const near = Math.hypot(this.P[0] - p[0], this.P[1] - p[1]) < 1.75 && Math.abs(dz) < 1.2;
       const tgt = d.def.locked ? 0 : (d.def.auto ? (near ? 1 : 0) : d.target);
-      if (tgt !== d.target || (tgt === 1 && d.open === 0) ) { if (tgt !== d.target) this.audio.door(tgt === 1, d.def.heavy); d.target = tgt; }
+      if (tgt !== d.target || (tgt === 1 && d.open === 0) ) { if (tgt !== d.target) this.audio.doorAt([d.c.x, d.c.y, d.c.z], tgt === 1, d.def.heavy); d.target = tgt; }
       const sp = d.def.heavy ? 0.9 : 1.7; const prev = d.open;
       d.open = tgt > d.open ? Math.min(1, d.open + dt * sp) : Math.max(0, d.open - dt * sp * 0.8);
       if (d.open !== prev || !d.moving) {
@@ -430,12 +441,40 @@ export class ShipScene {
     }
     for (const [k, z] of sh) this.shutR.set(k, z[0] / z[1]);
   }
-  private lightsStep() {
-    // 4 nearest cabin lamps in visible rooms become real point lights (specular accents; diffuse is baked)
-    const cp = this.cam.position; const cand: { d: number; l: Manifest['lights'][number] }[] = [];
-    for (const l of this.man.lights) { if (l.grp !== 'R' || !this.vis.has(l.room)) continue; const p = b2t(l.loc); cand.push({ d: p.distanceToSquared(cp), l }); }
+  /** fill the spot-light pool for a room: its own lamps first (2 nearest R lamps cast shadows), then neighbours; per-room masks keep light inside its room */
+  private assignLights(roomId: string, at: THREE.Vector3, rooms: Set<string>) {
+    const cand: { d: number; l: Manifest['lights'][number] }[] = [];
+    for (const l of this.man.lights) { if (l.room === 'ext' || !rooms.has(l.room)) continue; cand.push({ d: b2t(l.loc).distanceToSquared(at) + (l.room === roomId ? 0 : 400), l }); }
     cand.sort((a, b) => a.d - b.d);
-    this.pool.forEach((pl, i) => { const c = cand[i]; if (!c) { pl.intensity = 0; return; } b2t(c.l.loc, pl.position); pl.position.y -= 0.06; pl.color.setRGB(...c.l.color).multiply(this.cur.lamp); pl.intensity = Math.min(6, c.l.energy * 0.06) * this.cur.R; pl.distance = 5; });
+    const sh = cand.filter((c) => c.l.grp === 'R' && c.l.room === roomId).slice(0, NSHADOW); const rest = cand.filter((c) => !sh.includes(c));
+    const order: (typeof cand[number] | null)[] = [...sh]; while (order.length < NSHADOW) order.push(null); order.push(...rest);
+    this.pool.forEach((pl, i) => {
+      const c = order[i] ?? null; const l = c?.l ?? null; this.poolL[i] = l; if (!l) { pl.intensity = 0; return; }
+      const ld = l as unknown as { axis_n?: number[]; kind: string; spot?: number[] | null; size?: number[] };
+      const n = ld.axis_n ?? [0, 0, -1]; b2t(l.loc, pl.position); const dn = b2t(n).normalize(); pl.position.addScaledVector(dn, 0.07);
+      pl.target.position.copy(pl.position).add(dn); pl.target.updateMatrixWorld();
+      pl.angle = ld.kind === 'SPOT' ? Math.min(1.2, (ld.spot?.[0] ?? 1.2) * 0.5 + 0.15) : ld.kind === 'POINT' ? 1.5 : 1.32; pl.penumbra = 0.9;
+      pl.distance = l.grp === 'R' ? 7.5 : 4.5;
+    });
+    for (const r of this.rooms.values()) { const a = r.u.lmask.value; for (let i = 0; i < NPOOL; i++) { const l = this.poolL[i]; a[i] = l && (l.room === r.id || (r.id === 'ext' && l.room === 'cockpit')) ? 1 : 0; } }
+    this.lightLevels();
+  }
+  /** intensities from mood (R cabin lamps, G strips/neon, A special) */
+  private lightLevels(fl?: Map<string, number>) {
+    const c = this.cur;
+    this.pool.forEach((pl, i) => {
+      const l = this.poolL[i]; if (!l) { pl.intensity = 0; return; }
+      const f = fl?.get(l.room) ?? 1;
+      const lv = l.grp === 'R' ? c.R : l.grp === 'G' ? c.G : l.grp === 'B' ? c.B : c.A * f;
+      pl.color.setRGB(l.color[0], l.color[1], l.color[2]); if (l.grp === 'R') pl.color.multiply(c.lamp); else if (l.grp === 'G') pl.color.multiply(c.strip);
+      pl.intensity = l.energy * LK * lv * (l.grp === 'R' ? 1 : 0.8) * (1 - 0.6 * (this.shutR.get(l.room) ?? 0) * (l.grp === 'A' ? 1 : 0));
+    });
+    this.hemi.intensity = 0.06 + 0.1 * c.R;
+  }
+  private lightsStep(dt: number) {
+    this.lightT -= dt; if (this.lightT <= 0) { this.lightT = 0.35; this.assignLights(this.room, this.cam.position, this.vis); }
+    const fl = new Map<string, number>(); for (const r of this.rooms.values()) if (r.flickOn) fl.set(r.id, r.flick); this.lightLevels(fl);
+    const d = new THREE.Vector3(); this.cam.getWorldDirection(d); this.audio.listener(this.cam.position.x, this.cam.position.y, this.cam.position.z, d.x, d.y, d.z);
   }
   private animate(dt: number) {
     const t = this.t;
@@ -452,7 +491,7 @@ export class ShipScene {
   private loop = () => {
     if (this.dead) return; this.raf = requestAnimationFrame(this.loop); if (this.paused) return;
     const dt = Math.min(0.1, this.clock.getDelta()); this.t += dt;
-    this.doorsStep(dt); this.actsStep(dt); this.step(dt); this.cam.updateMatrixWorld(); this.animate(dt); this.applyMood(false, dt); this.lightsStep();
+    this.doorsStep(dt); this.actsStep(dt); this.step(dt); this.cam.updateMatrixWorld(); this.animate(dt); this.applyMood(false, dt); this.lightsStep(dt);
     this.grade.uniforms.uTime.value = this.t;
     this.r.info.reset(); this.composer.render();
     this.fpsN++; this.fpsT += dt;

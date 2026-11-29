@@ -7,13 +7,13 @@ import * as THREE from 'three';
 import type { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import type { Manifest, MatDef } from './types';
 
-export interface RoomU { lm: { value: THREE.Texture | null }; mask: { value: THREE.Texture | null }; lmScale: { value: THREE.Vector4 }; G: { value: THREE.Vector3 }[]; floorY: { value: number } }
-export const newRoomU = (): RoomU => ({ lm: { value: null }, mask: { value: null }, lmScale: { value: new THREE.Vector4(1, 1, 1, 1) }, G: [0, 1, 2, 3].map(() => ({ value: new THREE.Vector3() })), floorY: { value: 0 } });
+export interface RoomU { lm: { value: THREE.Texture | null }; mask: { value: THREE.Texture | null }; lmScale: { value: THREE.Vector4 }; G: { value: THREE.Vector3 }[]; floorY: { value: number }; lmask: { value: Float32Array }; sun: { value: number } }
+export const newRoomU = (): RoomU => ({ lm: { value: null }, mask: { value: null }, lmScale: { value: new THREE.Vector4(1, 1, 1, 1) }, G: [0, 1, 2, 3].map(() => ({ value: new THREE.Vector3() })), floorY: { value: 0 }, lmask: { value: new Float32Array(14) }, sun: { value: 0 } });
 
 const VERT_PARS = `attribute vec4 color; varying vec4 vKvC; varying vec3 vKvW;`;
 const VERT_MAIN = `vKvC = color; vKvW = (modelMatrix * vec4(transformed, 1.0)).xyz;`;
 const FRAG_PARS = `
-uniform sampler2D uNoise, uBare; uniform vec3 uTint; uniform float uWear, uGrime, uFloorY, uDirDiff, uVar;
+uniform sampler2D uNoise, uBare; uniform vec3 uTint; uniform float uWear, uGrime, uFloorY, uDirDiff, uVar; uniform float kvLM[14]; uniform float kvSun;
 varying vec4 vKvC; varying vec3 vKvW;
 #ifdef KV_LM
 uniform sampler2D lmMask; uniform vec4 lmScale; uniform vec3 lmG0, lmG1, lmG2, lmG3;
@@ -22,33 +22,20 @@ float kvWear = 0.0; float kvGrime = 0.0; float kvAO = 1.0;`;
 const FRAG_LAYER = `
 #include <map_fragment>
 {
-  vec4 n1 = texture2D(uNoise, vKvW.xz * 0.31 + vKvW.y * 0.17);
-  vec4 n2 = texture2D(uNoise, vKvW.xy * 0.93 + vKvW.z * 0.29);
-  float edge = 0.0;
-#ifdef KV_LM
-  vec4 mk = texture2D(lmMask, vLightMapUv); edge = mk.r; kvAO = mk.g;
-#endif
+  // v3: no per-pixel noise (it read as grain). Only per-object tone variation + soft, low-frequency grime near the floor and in vertical runs.
   diffuseColor.rgb *= 1.0 + (vKvC.r - 0.5) * uVar;
-  float w = edge * uWear * vKvC.g * 3.2 + (n1.r - 0.5) * 0.7 - n2.a * 0.55;
-  kvWear = smoothstep(0.32, 0.52, w) * step(0.001, uWear);
-#ifdef USE_MAP
-  vec3 bare = texture2D(uBare, vMapUv * 1.37).rgb * vec3(0.62, 0.6, 0.57);
-#else
-  vec3 bare = vec3(0.35);
-#endif
-  diffuseColor.rgb = mix(diffuseColor.rgb, bare, kvWear);
-  float streak = texture2D(uNoise, vec2((vKvW.x + vKvW.z) * 0.9, vKvW.y * 0.09)).b;
-  float low = 1.0 - smoothstep(0.0, 0.55, vKvW.y - uFloorY);
-  float g = (1.0 - kvAO) * 1.6 + (streak - 0.5) * 0.7 + low * 0.5 + (n1.r - 0.5) * 0.6 + (n2.g - 0.5) * 0.25;
-  kvGrime = clamp(g, 0.0, 1.0) * uGrime * vKvC.b * 2.0;
-  diffuseColor.rgb *= mix(vec3(1.0), vec3(0.4, 0.34, 0.27), clamp(kvGrime, 0.0, 1.0) * 0.85);
+  float streak = texture2D(uNoise, vec2((vKvW.x + vKvW.z) * 0.35, vKvW.y * 0.04)).b;
+  float low = 1.0 - smoothstep(0.0, 0.4, vKvW.y - uFloorY);
+  float g = low * 0.55 + smoothstep(0.55, 0.95, streak) * 0.35;
+  kvGrime = clamp(g, 0.0, 1.0) * uGrime * vKvC.b * 1.4;
+  diffuseColor.rgb *= mix(vec3(1.0), vec3(0.55, 0.5, 0.44), clamp(kvGrime, 0.0, 1.0) * 0.6);
 }`;
 const FRAG_RM = `
 #include <roughnessmap_fragment>
-roughnessFactor = clamp(mix(roughnessFactor, 0.38, kvWear) + kvGrime * 0.3, 0.04, 1.0);`;
+roughnessFactor = clamp(roughnessFactor + kvGrime * 0.2, 0.04, 1.0);`;
 const FRAG_MM = `
 #include <metalnessmap_fragment>
-metalnessFactor = mix(metalnessFactor, 0.95, kvWear) * (1.0 - kvGrime * 0.4);`;
+metalnessFactor = metalnessFactor * (1.0 - kvGrime * 0.3);`;
 
 export class MatLib {
   tex = new Map<string, Promise<THREE.Texture>>(); loaded = new Map<string, THREE.Texture>();
@@ -107,10 +94,11 @@ export class MatLib {
     m.onBeforeCompile = (p) => {
       p.uniforms.uNoise = sh.uNoise; p.uniforms.uBare = sh.uBare; p.uniforms.uDirDiff = sh.uDirDiff; p.uniforms.uTint = tint;
       p.uniforms.uWear = { value: decal ? 0 : d.wear }; p.uniforms.uGrime = { value: d.grime }; p.uniforms.uVar = { value: decal ? 0.0 : 0.14 };
-      p.uniforms.uFloorY = ru ? ru.floorY : { value: -100 };
+      p.uniforms.uFloorY = ru ? ru.floorY : { value: -100 }; p.uniforms.kvLM = ru ? ru.lmask : { value: new Float32Array(14).fill(1) }; p.uniforms.kvSun = ru ? ru.sun : { value: 1 };
       if (ru) { p.uniforms.lightMap = ru.lm; p.uniforms.lmMask = ru.mask; p.uniforms.lmScale = ru.lmScale; ru.G.forEach((g, i) => (p.uniforms['lmG' + i] = g)); }
       p.vertexShader = VERT_PARS + '\n' + p.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n' + VERT_MAIN);
       let f = (lm ? '#define KV_LM\n' : '') + FRAG_PARS + '\n' + p.fragmentShader;
+      f = f.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getSpotLightInfo( spotLight, geometryPosition, directLight );', 'getSpotLightInfo( spotLight, geometryPosition, directLight ); directLight.color *= kvLM[ i ];').replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= kvSun;'));
       f = f.replace('#include <map_fragment>', FRAG_LAYER).replace('#include <roughnessmap_fragment>', FRAG_RM).replace('#include <metalnessmap_fragment>', FRAG_MM);
       if (lm) {
         const chunk = THREE.ShaderChunk.lights_fragment_maps
@@ -122,7 +110,7 @@ export class MatLib {
       }
       p.fragmentShader = f;
     };
-    m.customProgramCacheKey = () => 'kv3' + (lm ? 'L' : 'D') + (decal ? 'd' : '');
+    m.customProgramCacheKey = () => 'kv4' + (lm ? 'L' : 'D') + (decal ? 'd' : '');
   }
   dispose() { this.loaded.forEach((t) => t.dispose()); this.cache.forEach((m) => m.dispose()); }
 }
