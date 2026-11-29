@@ -18,9 +18,11 @@ import { makeSky, makePlanet, makeRocks, rockMaterial, type RockField } from '..
 import { CockpitAudio } from '../audio';
 import { MatLib, newRoomU, type RoomU } from './materials';
 import { Nav } from './nav';
+import { buildShell } from './shell';
 import { ScreenSys, type ShipData } from './screens';
 import { Steam, Dust, makeFlow, makeHolo } from './fx';
 const NPOOL = 14, NSHADOW = 2, LK = 0.55;
+const ROOM_GAIN: Record<string, number> = { cockpit: 2.2, core: 1.6, engine: 1.4 };
 import { SMOODS, type SMood } from './moods';
 import { b2t, type Manifest, type DoorDef, type InteractDef, type V3, type Grp } from './types';
 
@@ -129,8 +131,8 @@ export class ShipScene {
   }
 
   private async loadDeck(dk: 'U' | 'L' | 'X', onP: (f: number) => void) {
-    const ids = [...this.rooms.keys()].filter((id) => this.man.rooms[id].deck === dk && this.man.rooms[id].lm);
-    const lmP = Promise.all(ids.map(async (id) => {
+    const ids = [...this.rooms.keys()].filter((id) => this.man.rooms[id].deck === dk);
+    const lmP = Promise.all(ids.filter((id) => this.man.rooms[id].lm).map(async (id) => {
       const d = this.man.rooms[id].lm!; const r = this.rooms.get(id)!;
       const [lm, mk] = await Promise.all([this.ktx.loadAsync(BASE + DIR + d.lm), d.mask ? this.ktx.loadAsync(BASE + DIR + d.mask) : Promise.resolve(null)]);
       for (const t of [lm, mk]) if (t) { t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.channel = 1; t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true; }
@@ -140,6 +142,7 @@ export class ShipScene {
     const glb = await new Promise<{ scene: THREE.Group }>((res, rej) => this.gl.load(BASE + DIR + this.man.decks[dk], (g) => res(g as unknown as { scene: THREE.Group }), (e) => { if (e.total) { const p = e.loaded / e.total; if (p - last > 0.02) { last = p; onP(p * 0.9); } } }, rej));
     await lmP; if (this.dead) return;
     this.setupDeck(glb.scene);
+    this.addShell(dk);
     for (const id of ids) this.rooms.get(id)!.loaded = true;
     if (dk === 'X') this.rooms.get('ext')!.loaded = true;
     onP(1);
@@ -191,6 +194,11 @@ export class ShipScene {
     // door status light materials
     root.traverse((o) => { if (o.name.startsWith('DL_')) { const id = o.name.split('_')[1]; const d = this.doors.get(id); const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial; if (d && m && !Array.isArray(m)) d.lights.push(m); } });
     this.scene.add(root);
+  }
+  private shellMat = new Map<string, THREE.Material>();
+  private addShell(dk: string) {
+    const all = buildShell(this.man as never, (room) => { let m = this.shellMat.get(room); if (!m) { const r = this.rooms.get(room)!; const base = this.lib.get('dark', room, r.u) as THREE.MeshStandardMaterial; const c = base.clone(); c.side = THREE.DoubleSide; c.onBeforeCompile = base.onBeforeCompile; c.customProgramCacheKey = base.customProgramCacheKey; c.color.multiplyScalar(0.8); m = c; this.shellMat.set(room, m); r.mats.push(c); } return m; });
+    for (const { room, mesh } of all) { if (this.man.rooms[room].deck !== dk) continue; const r = this.rooms.get(room)!; r.objs.push(mesh); mesh.visible = r.vis; this.scene.add(mesh); }
   }
   private emMat(name: string, room: Room, objName: string, ud: Record<string, unknown>) {
     const def = this.man.emis[name] ?? this.man.emis.e_ind_a;
@@ -275,7 +283,7 @@ export class ShipScene {
     this.room = id; this.data.room = id;
     const vis = this.neighbours(id); for (const n of [...vis]) for (const m of this.neighbours(n)) if (this.man.rooms[m]?.deck === this.man.rooms[id]?.deck) vis.add(m);
     let glass = false; for (const v of vis) if (this.rooms.get(v)?.glass) glass = true;
-    if (glass && !this.magenta) vis.add('ext');
+    if (glass) vis.add('ext');
     this.vis = vis; this.rooms.forEach((r) => this.showRoom(r, vis.has(r.id)));
     for (const o of this.fxObjs) o.visible = vis.has(String(o.userData.room));
     this.sky.visible = glass || this.magenta; this.planet.visible = glass && !this.magenta; if (this.rocks) this.rocks.group.visible = glass;
@@ -301,7 +309,7 @@ export class ShipScene {
       for (const e of r.em) {
         const lv = e.grp === 'R' ? c.R : e.grp === 'G' ? c.G : e.grp === 'B' ? c.B : c.A * fl;
         const tint = e.grp === 'R' ? c.lamp : e.grp === 'G' && (e.name === 'e_strip' || e.name === 'e_floor') ? c.strip : e.grp === 'G' && e.name === 'e_neon' ? c.neon : null;
-        e.m.color.copy(e.col); if (tint) e.m.color.multiply(tint); e.m.color.multiplyScalar(0.15 + lv * (e.grp === 'R' ? 1.4 : 1.9));
+        e.m.color.copy(e.col); if (tint) e.m.color.multiply(tint); e.m.color.multiplyScalar(0.15 + lv * (e.grp === 'R' ? 1.0 : 1.5));
       }
     }
     this.r.toneMappingExposure = c.exp; this.screens.setLevel(Math.min(1.2, 0.55 + c.B * 0.6));
@@ -467,7 +475,8 @@ export class ShipScene {
       const f = fl?.get(l.room) ?? 1;
       const lv = l.grp === 'R' ? c.R : l.grp === 'G' ? c.G : l.grp === 'B' ? c.B : c.A * f;
       pl.color.setRGB(l.color[0], l.color[1], l.color[2]); if (l.grp === 'R') pl.color.multiply(c.lamp); else if (l.grp === 'G') pl.color.multiply(c.strip);
-      pl.intensity = l.energy * LK * lv * (l.grp === 'R' ? 1 : 0.8) * (1 - 0.6 * (this.shutR.get(l.room) ?? 0) * (l.grp === 'A' ? 1 : 0));
+      const gain = (ROOM_GAIN[l.room] ?? 1) * (l.grp === 'R' ? 1 : l.grp === 'G' ? 0.35 : 0.8);
+      pl.intensity = Math.min(l.grp === 'R' ? 22 : 5, l.energy * LK * gain) * lv * (1 - 0.6 * (this.shutR.get(l.room) ?? 0) * (l.grp === 'A' ? 1 : 0));
     });
     this.hemi.intensity = 0.06 + 0.1 * c.R;
   }
