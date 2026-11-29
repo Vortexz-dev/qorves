@@ -22,7 +22,7 @@ import { buildShell } from './shell';
 import { ScreenSys, type ShipData } from './screens';
 import { Steam, Dust, makeFlow, makeHolo } from './fx';
 const NPOOL = 14, NSHADOW = 2, LK = 0.55;
-const ROOM_GAIN: Record<string, number> = { cockpit: 3.2, core: 2.2, engine: 2.6, vest: 1.3 };
+const ROOM_GAIN: Record<string, number> = { cockpit: 3.2, core: 2.2, engine: 2.6, vest: 1.3, sleep: 2.4 };
 import { SMOODS, type SMood } from './moods';
 import { b2t, type Manifest, type DoorDef, type InteractDef, type V3, type Grp } from './types';
 
