@@ -22,7 +22,7 @@ import { buildShell } from './shell';
 import { ScreenSys, type ShipData } from './screens';
 import { Steam, Dust, makeFlow, makeHolo } from './fx';
 const NPOOL = 14, NSHADOW = 2, LK = 0.55;
-const ROOM_GAIN: Record<string, number> = { cockpit: 2.2, core: 1.6, engine: 1.4 };
+const ROOM_GAIN: Record<string, number> = { cockpit: 3.2, core: 2.2, engine: 2.6, vest: 1.3 };
 import { SMOODS, type SMood } from './moods';
 import { b2t, type Manifest, type DoorDef, type InteractDef, type V3, type Grp } from './types';
 
@@ -313,7 +313,7 @@ export class ShipScene {
       for (const e of r.em) {
         const lv = e.grp === 'R' ? c.R : e.grp === 'G' ? c.G : e.grp === 'B' ? c.B : c.A * fl;
         const tint = e.grp === 'R' ? c.lamp : e.grp === 'G' && (e.name === 'e_strip' || e.name === 'e_floor') ? c.strip : e.grp === 'G' && e.name === 'e_neon' ? c.neon : null;
-        e.m.color.copy(e.col); if (tint) e.m.color.multiply(tint); e.m.color.multiplyScalar(0.15 + lv * (e.grp === 'R' ? 1.0 : 1.5));
+        e.m.color.copy(e.col); if (tint) e.m.color.multiply(tint); e.m.color.multiplyScalar(0.15 + lv * (e.grp === 'R' ? 1.0 : e.grp === 'G' ? 0.7 : 1.5));
       }
     }
     this.r.toneMappingExposure = c.exp; this.screens.setLevel(Math.min(1.2, 0.55 + c.B * 0.6));
