@@ -26,33 +26,34 @@
   const mx = (x: number) => 15 + (x - minX) * sc + (150 - (maxX - minX) * sc) / 2;
   const my = (y: number) => 165 - ((y - minY) * sc + (150 - (maxY - minY) * sc) / 2);
   // node heading on map = direction to next node
-  function heading(n: PNode) { const i = route.nodes.indexOf(n); const a = route.nodes[Math.min(i + 1, route.nodes.length - 1)], b = route.nodes[Math.max(i - 1, 0)]; const p = i < route.nodes.length - 1 ? a : n, q = i < route.nodes.length - 1 ? n : b; return Math.atan2(p.x - q.x, p.y - q.y); }
+  const edges = route.nodes.flatMap((n) => n.links.filter((l) => l.to > n.id).map((l) => [n, byId(l.to)] as const));
+  const seen = $state<Record<string, true>>({});
 
   function onframe() {
     if (!v) return;
     yawDeg = ((v.yaw * 180) / Math.PI) % 360;
     arrows = node.links.map((l, i) => {
       const rel = l.yaw - v!.yaw; const p = v!.project(l.yaw, -0.42);
-      return { i, x: p.x, y: p.y, vis: p.vis, rot: (rel * 180) / Math.PI, label: l.label ?? (Math.abs(Math.cos(l.yaw)) > 0.5 && Math.cos(l.yaw) > 0 ? 'İLERİ' : 'GERİ') };
+      return { i, x: p.x, y: p.y, vis: p.vis, rot: (rel * 180) / Math.PI, label: l.label ?? (Math.cos(l.yaw) > 0.5 ? 'İLERİ' : Math.cos(l.yaw) < -0.5 ? 'GERİ' : 'YAN') };
     });
   }
 
   async function go(li: number) {
     if (busy || !v) return; const l = node.links[li]; if (!l) return;
     busy = true; const next = byId(l.to);
-    const fwd = Math.cos(l.yaw) > 0;
     au.steps(route.surface, reduce ? 1 : 3);
-    await v.step(next.img, fwd ? l.yaw : l.yaw, reduce ? 260 : 950);
-    node = next; busy = false;
+    await v.step(next.img, l.yaw, reduce ? 260 : 950, next.heading - node.heading);
+    node = next; seen[node.id] = true; busy = false;
     preload(node.links.map((x) => byId(x.to).img));
     if (node.note) { toast = node.note; setTimeout(() => { if (toast === node.note) toast = ''; }, 5200); }
-    if (route.nodes.indexOf(node) === route.nodes.length - 1) au.tick(980, 0.06);
+    if (node.links.length === 1) au.tick(980, 0.06);
   }
   function key(e: KeyboardEvent) {
     if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
     const k = e.key.toLowerCase();
-    if (k === 'w' || k === 'arrowup') { const f = node.links.findIndex((l) => Math.cos(l.yaw - (v?.yaw ?? 0)) > 0.3); if (f >= 0) void go(f); }
-    if (k === 's' || k === 'arrowdown') { const b = node.links.findIndex((l) => Math.cos(l.yaw - (v?.yaw ?? 0)) < -0.3); if (b >= 0) void go(b); }
+    const best = (sg: number) => { let bi = -1, bc = 0.3; node.links.forEach((l, i) => { const c = sg * Math.cos(l.yaw - (v?.yaw ?? 0)); if (c > bc) { bc = c; bi = i; } }); return bi; };
+    if (k === 'w' || k === 'arrowup') { const f = best(1); if (f >= 0) void go(f); }
+    if (k === 's' || k === 'arrowdown') { const b = best(-1); if (b >= 0) void go(b); }
     if (k === 'a' || k === 'arrowleft') v?.look((v?.yaw ?? 0) - 0.35);
     if (k === 'd' || k === 'arrowright') v?.look((v?.yaw ?? 0) + 0.35);
     if (k === 'i') infoOpen = !infoOpen;
@@ -77,7 +78,7 @@
 
   onMount(async () => {
     v = createViewer(host, { reduce, onframe });
-    await v.setNode(node.img); ready = true;
+    await v.setNode(node.img); ready = true; seen[node.id] = true;
     preload(route.nodes.map((n) => n.img));
     au.startAmbience(route.amb);
     if (node.note) { toast = node.note; setTimeout(() => (toast = ''), 5200); }
@@ -118,22 +119,22 @@
         <dt>Saat</dt><dd>{route.time}</dd>
       </dl>
       <p>{route.blurb}</p>
-      <div class="stop">DURAK {String(idx + 1).padStart(2, '0')} / {String(route.nodes.length).padStart(2, '0')}</div>
-      <div class="bar"><i style:width="{((idx + 1) / route.nodes.length) * 100}%"></i></div>
+      <div class="stop">GEZİLEN {String(Object.keys(seen).length).padStart(2, '0')} / {String(route.nodes.length).padStart(2, '0')}</div>
+      <div class="bar"><i style:width="{(Object.keys(seen).length / route.nodes.length) * 100}%"></i></div>
     </aside>
   {/if}
 
   <div class="map">
     <svg viewBox="0 0 180 180">
       <rect x="1" y="1" width="178" height="178" rx="2" class="bg"/>
-      <polyline points={route.nodes.map((n) => `${mx(n.x)},${my(n.y)}`).join(' ')} class="path"/>
-      {#each route.nodes as n (n.id)}<circle cx={mx(n.x)} cy={my(n.y)} r={n === node ? 0 : 2.2} class="dot" class:seen={route.nodes.indexOf(n) <= idx}/>{/each}
-      <g transform="translate({mx(node.x)},{my(node.y)}) rotate({(heading(node) * 180) / Math.PI + yawDeg})">
+      {#each edges as [a, b]}<line x1={mx(a.x)} y1={my(a.y)} x2={mx(b.x)} y2={my(b.y)} class="path"/>{/each}
+      {#each route.nodes as n (n.id)}<circle cx={mx(n.x)} cy={my(n.y)} r={n === node ? 0 : 2.2} class="dot" class:seen={seen[n.id]}/>{/each}
+      <g transform="translate({mx(node.x)},{my(node.y)}) rotate({(node.heading * 180) / Math.PI + yawDeg})">
         <path d="M0 0L-16 -34A38 38 0 0 1 16 -34Z" class="cone"/>
         <circle r="5" class="me"/><circle r="9" class="pulse"/>
       </g>
     </svg>
-    <span>{route.nodes.length} durak · ~{Math.round(Math.hypot(route.nodes.at(-1)!.x - route.nodes[0].x, route.nodes.at(-1)!.y - route.nodes[0].y))} m</span>
+    <span>{route.nodes.length} durak · {Object.keys(seen).length} gezildi</span>
   </div>
 
   <div class="tools">

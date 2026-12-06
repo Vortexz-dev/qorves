@@ -8,10 +8,10 @@ varying vec3 vDir;
 uniform sampler2D tA; uniform sampler2D tB;
 uniform float mixT; uniform float zA; uniform float zB; uniform vec3 H;
 uniform float vSpan; uniform vec3 topA; uniform vec3 botA; uniform vec3 topB; uniform vec3 botB;
-uniform float grade; uniform float time;
+uniform float grade; uniform float time; uniform float rotB;
 const float PI = 3.141592653589793;
-vec3 samp(sampler2D t, vec3 d, vec3 top, vec3 bot){
-  float yaw = atan(d.x, -d.z);            // 0 = forward (-Z), + = right
+vec3 samp(sampler2D t, vec3 d, vec3 top, vec3 bot, float rot){
+  float yaw = atan(d.x, -d.z) + rot;            // 0 = forward (-Z), + = right
   float pitch = asin(clamp(d.y, -1.0, 1.0));
   float u = fract(0.5 + yaw / (2.0*PI));
   float u2 = fract(u + 0.5) - 0.5;         // seam-free twin for derivatives
@@ -29,8 +29,8 @@ void main(){
   vec3 d = normalize(vDir);
   vec3 dA = normalize(mix(d, H, zA));
   vec3 dB = normalize(mix(d, H, zB));
-  vec3 a = samp(tA, dA, topA, botA);
-  vec3 b = samp(tB, dB, topB, botB);
+  vec3 a = samp(tA, dA, topA, botA, 0.0);
+  vec3 b = samp(tB, dB, topB, botB, rotB);
   vec3 c = mix(a, b, mixT);
   // subtle film grade
   float l = dot(c, vec3(0.299,0.587,0.114));
@@ -42,7 +42,7 @@ void main(){
 
 export interface PanoHandle {
   setNode(url: string, instant?: boolean): Promise<void>;
-  step(url: string, moveYaw: number, ms?: number): Promise<void>;
+  step(url: string, moveYaw: number, ms?: number, turn?: number): Promise<void>;
   look(yaw: number, pitch?: number): void;
   get yaw(): number; get pitch(): number; get fov(): number;
   project(yaw: number, pitch: number): { x: number; y: number; vis: boolean };
@@ -51,7 +51,7 @@ export interface PanoHandle {
   dispose(): void;
 }
 
-const V_SPAN = (130 * Math.PI) / 180;
+const V_SPAN = (112.5 * Math.PI) / 180;
 const loader = new THREE.TextureLoader();
 const cache = new Map<string, Promise<{ tex: THREE.Texture; top: THREE.Color; bot: THREE.Color }>>();
 
@@ -86,7 +86,7 @@ export function createViewer(host: HTMLElement, opts: { reduce?: boolean; onfram
   const blank = new THREE.DataTexture(new Uint8Array([10, 10, 12, 255]), 1, 1); blank.needsUpdate = true;
   const u = {
     tA: { value: blank as THREE.Texture }, tB: { value: blank as THREE.Texture }, mixT: { value: 0 }, zA: { value: 0 }, zB: { value: 0 },
-    H: { value: new THREE.Vector3(0, 0, -1) }, vSpan: { value: V_SPAN }, grade: { value: 1 }, time: { value: 0 },
+    H: { value: new THREE.Vector3(0, 0, -1) }, vSpan: { value: V_SPAN }, grade: { value: 1 }, time: { value: 0 }, rotB: { value: 0 },
     topA: { value: new THREE.Color(0.1, 0.1, 0.12) }, botA: { value: new THREE.Color(0.05, 0.05, 0.05) },
     topB: { value: new THREE.Color(0.1, 0.1, 0.12) }, botB: { value: new THREE.Color(0.05, 0.05, 0.05) },
   };
@@ -94,8 +94,8 @@ export function createViewer(host: HTMLElement, opts: { reduce?: boolean; onfram
   scene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 96, 64), mat));
 
   let yaw = 0, pitch = 0, fov = 72, tYaw = 0, tPitch = 0, tFov = 72;
-  const P_MAX = 0.62; // ~35° clamp keeps the faded poles mostly out of view
-  let anim: { t0: number; ms: number; res: () => void; zoom: number } | null = null;
+  const P_MAX = 0.42; // ~35° clamp keeps the faded poles mostly out of view
+  let anim: { t0: number; ms: number; res: () => void; zoom: number; turn: number } | null = null;
 
   function resize() { const w = host.clientWidth || 1, h = host.clientHeight || 1; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); }
   const ro = new ResizeObserver(resize); ro.observe(host); resize();
@@ -121,7 +121,7 @@ export function createViewer(host: HTMLElement, opts: { reduce?: boolean; onfram
       const x = Math.min(1, (now - anim.t0) / anim.ms); const e = ease(x);
       u.mixT.value = Math.min(1, Math.max(0, (e - 0.12) / 0.7));
       u.zA.value = anim.zoom * e; u.zB.value = anim.zoom * 0.55 * (1 - e);
-      if (x >= 1) { u.tA.value = u.tB.value; u.topA.value.copy(u.topB.value); u.botA.value.copy(u.botB.value); u.mixT.value = 0; u.zA.value = 0; u.zB.value = 0; const r = anim.res; anim = null; r(); }
+      if (x >= 1) { yaw -= anim.turn; tYaw -= anim.turn; u.rotB.value = 0; u.tA.value = u.tB.value; u.topA.value.copy(u.topB.value); u.botA.value.copy(u.botB.value); u.mixT.value = 0; u.zA.value = 0; u.zB.value = 0; const r = anim.res; anim = null; r(); }
     }
     u.time.value = now / 1000;
     cam.fov = fov; cam.updateProjectionMatrix();
@@ -139,13 +139,13 @@ export function createViewer(host: HTMLElement, opts: { reduce?: boolean; onfram
       const t = await loadTex(url);
       u.tA.value = t.tex; u.topA.value.copy(t.top); u.botA.value.copy(t.bot); u.mixT.value = 0;
     },
-    async step(url, moveYaw, ms = 900) {
+    async step(url, moveYaw, ms = 900, turn = 0) {
       const t = await loadTex(url);
       if (anim) { const r = anim.res; anim = null; r(); }
       u.tB.value = t.tex; u.topB.value.copy(t.top); u.botB.value.copy(t.bot);
-      u.H.value.copy(dirOf(moveYaw));
+      u.H.value.copy(dirOf(moveYaw)); u.rotB.value = -turn;
       if (opts.reduce) ms = 260;
-      await new Promise<void>((res) => { anim = { t0: performance.now(), ms, res, zoom: opts.reduce ? 0 : 0.34 }; });
+      await new Promise<void>((res) => { anim = { t0: performance.now(), ms, res, zoom: opts.reduce ? 0 : 0.34, turn }; });
     },
     look(y, p) { tYaw = y; if (p !== undefined) tPitch = p; },
     get yaw() { return yaw; }, get pitch() { return pitch; }, get fov() { return fov; },
