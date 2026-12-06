@@ -135,6 +135,7 @@
     { // Discord duyurusundan derin bağlantı: ?app=chronicles&c=kampanya&s=N
       const qp = new URLSearchParams(location.search);
       if (qp.get('app') === 'chronicles') { chronLink.c = qp.get('c') ?? ''; chronLink.s = Number(qp.get('s')) || 0; ['app', 'c', 's'].forEach((k) => qp.delete(k)); history.replaceState(null, '', location.pathname + (qp.size ? '?' + qp : '') + location.hash); setTimeout(() => openApp('chronicles'), 900); }
+      else if (qp.get('app') === 'periplus') { qp.delete('app'); history.replaceState(null, '', location.pathname + (qp.size ? '?' + qp : '') + location.hash); setTimeout(() => openApp('periplus'), 900); }
       else if (qp.get('app') === 'locus' || qp.get('app') === 'lab3d') {
         const app = qp.get('app')!;
         const scene = app === 'lab3d' ? 'hangar' : (qp.get('scene') || '');
