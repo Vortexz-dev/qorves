@@ -387,7 +387,7 @@ export class ShipScene {
   use() {
     if (this.seat) { const st = this.seat.stand as V3 | undefined; this.seatFrom.copy(this.camBase); if (st) { const f = this.nav.nearest(st[0], st[1], st[2] + 0.05) ?? [st[0], st[1], st[2]]; /* v4.1: stand z = room floor (upper bunks used to snap onto the lower mattress / ceiling) */ this.P = [f[0], f[1], f[2]]; } this.seat = null; this.seatT = 0; this.audio.seat(false); this.arms?.set(null); this.setPrompt(); return; }
     const n = this.near; if (!n) return;
-    if (n.kind === 'seat' || n.kind === 'bunk') { this.seatFrom.copy(this.camBase); this.seat = n; this.seatT = 0; this.yaw = Number(n.yaw ?? 0); this.pitch = n.kind === 'bunk' ? 0.5 : -0.1; this.audio.seat(true); this.arms?.set(n.label); if (this.grab.held) this.grab.release(0.2); }
+    if (n.kind === 'seat' || n.kind === 'bunk') { this.seatFrom.copy(this.camBase); this.seat = n; this.seatT = 0; this.yaw = Number(n.yaw ?? 0); this.pitch = n.kind === 'bunk' ? 0.5 : -0.1; this.audio.seat(true); this.arms?.set(n.label); if (this.arms?.rigs.some((r) => r.seat === n.label)) for (const a of this.acts) if (a.id === 'ovh_drop') a.target = 0; /* v4.1: drop MFDs fold up while the arm MFDs are out (they share the overhead space) */ if (this.grab.held) this.grab.release(0.2); }
     else if (n.kind === 'door') { const d = this.doors.get(String(n.target)); if (d && !d.def.locked) { d.target = d.target > 0.5 ? 0 : 1; this.audio.doorAt([d.c.x, d.c.y, d.c.z], d.target > 0.5, true); } }
     else if (n.kind === 'locked') { this.audio.click(); this.hooks.deck(String(n.label)); }
     else if (n.kind === 'act') { let open = false; for (const a of this.acts) if (a.id === n.target) { a.target = a.target > 0.5 ? 0 : 1; open = a.target > 0.5; } const ip = b2t(n.p);

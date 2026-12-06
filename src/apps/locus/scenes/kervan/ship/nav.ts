@@ -37,7 +37,11 @@ export class Nav {
   }
   /** move with wall sliding. p = [x, y, zFeet]; returns new floor z (or current) */
   move(p: [number, number, number], dx: number, dy: number): boolean {
-    const tries: [number, number][] = [[dx, dy], [dx, 0], [0, dy], [dx * 0.5, dy * 0.5]];
+    // v4.1: + steered tries (±35°/±70°) so a body brushing a stair stringer / door jamb is funnelled into the opening instead of stopping dead
+    const c1 = Math.cos(0.6), s1 = Math.sin(0.6), c2 = Math.cos(1.2), s2 = Math.sin(1.2);
+    const tries: [number, number][] = [[dx, dy], [dx, 0], [0, dy], [dx * 0.5, dy * 0.5],
+      [(dx * c1 - dy * s1) * 0.8, (dx * s1 + dy * c1) * 0.8], [(dx * c1 + dy * s1) * 0.8, (-dx * s1 + dy * c1) * 0.8],
+      [(dx * c2 - dy * s2) * 0.5, (dx * s2 + dy * c2) * 0.5], [(dx * c2 + dy * s2) * 0.5, (-dx * s2 + dy * c2) * 0.5]];
     for (const [ax, ay] of tries) {
       if (ax === 0 && ay === 0) continue;
       const f = this.stand(p[0] + ax, p[1] + ay, p[2]);

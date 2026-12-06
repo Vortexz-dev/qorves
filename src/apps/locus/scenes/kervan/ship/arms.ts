@@ -47,7 +47,7 @@ export class ArmMFDs {
     // left (systems), right (scanner), overhead (nav/attitude)
     mk('sys', [x - 0.36, y - 0.18, z - 0.55], [x - 0.36, y - 0.02, z - 0.42], [x - 0.5, y + 0.5, z - 0.15], [-0.12, 0.05, 0.0], [-1, 0, 0]);
     mk('scan', [x + 0.36, y - 0.18, z - 0.55], [x + 0.36, y - 0.02, z - 0.42], [x + 0.5, y + 0.5, z - 0.15], [0.12, 0.05, 0.0], [1, 0, 0]);
-    mk('nav', [x, y + 0.1, z + 0.68], [x, y + 0.18, z + 0.62], [x, y + 0.56, z + 0.36], [0, -0.05, 0.12], [0, 0, -1]);
+    mk('nav', [x, y + 0.1, z + 0.745], [x, y + 0.18, z + 0.62], [x, y + 0.56, z + 0.36], [0, -0.05, 0.12], [0, 0, -1]);
     const rig: Rig = { seat: label, eye, arms, t: 0, target: 0, grp }; this.rigs.push(rig); this.pose(rig); return rig;
   }
   set(seatLabel: string | null) { for (const r of this.rigs) { const tg = r.seat === seatLabel ? 1 : 0; if (tg !== r.target) { r.target = tg; this.onMove(tg === 1); } } }
@@ -59,7 +59,7 @@ export class ArmMFDs {
       const back = new THREE.Vector3(0, 0, -0.12).applyQuaternion(q).add(p);                 // wrist = bracket clevis behind the screen
       // elbow in screen space: behind the screen plane and past the screen edge on the base's side, so neither segment crosses the panel
       const qi = q.clone().invert(); const bl = a.base.clone().sub(p).applyQuaternion(qi);
-      const sy = bl.y >= 0 ? 1 : -1; const el = new THREE.Vector3(THREE.MathUtils.clamp(bl.x * 0.4, -0.12, 0.12), sy * Math.max(0.24, Math.abs(bl.y) * 0.45), -0.3);
+      const sy = bl.y >= 0 ? 1 : -1; const top = a.kind === 'nav'; /* v4.1: overhead arm: elbow straight above the clevis (stays under the stowed drop MFDs, clears the screen top edge) */ const el = top ? new THREE.Vector3(0, 0.22, -0.12) : new THREE.Vector3(THREE.MathUtils.clamp(bl.x * 0.4, -0.12, 0.12), sy * Math.max(0.24, Math.abs(bl.y) * 0.45), -0.3);
       const elbow = el.applyQuaternion(q).add(p);
       this.segment(a.seg1, a.base, elbow); this.segment(a.seg2, elbow, back); a.j1.position.copy(elbow); a.j2.position.copy(back);
     }
