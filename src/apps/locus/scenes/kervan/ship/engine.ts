@@ -498,7 +498,8 @@ export class ShipScene {
   /** fill the spot-light pool for a room: its own lamps first (2 nearest R lamps cast shadows), then neighbours; per-room masks keep light inside its room */
   private assignLights(roomId: string, at: THREE.Vector3, rooms: Set<string>) {
     const cand: { d: number; l: Manifest['lights'][number] }[] = [];
-    for (const l of this.man.lights) { if (l.room === 'ext' || !rooms.has(l.room)) continue; cand.push({ d: b2t(l.loc).distanceToSquared(at) + (l.room === roomId ? 0 : 400), l }); }
+    this.r.shadowMap.needsUpdate = true;   // v4.1: pool lights move -> refresh shadow maps now (stale maps from the previous room blacked out floors/sofa)
+    for (const l of this.man.lights) { if (l.room === 'ext' || !rooms.has(l.room)) continue; cand.push({ d: b2t(l.loc).distanceToSquared(at) + (l.room === roomId || (roomId === 'cockpit' && String((l as { name?: string }).name ?? '').startsWith('stl_')) ? 0 : 400), l }); }   // v4.1: stairwell lamps also light the flight when seen from the cockpit landing
     cand.sort((a, b) => a.d - b.d);
     const sh = cand.filter((c) => c.l.grp === 'R' && c.l.room === roomId).slice(0, NSHADOW); const rest = cand.filter((c) => !sh.includes(c));
     const order: (typeof cand[number] | null)[] = [...sh]; while (order.length < NSHADOW) order.push(null); order.push(...rest);
