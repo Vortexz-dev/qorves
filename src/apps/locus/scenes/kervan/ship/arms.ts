@@ -30,9 +30,14 @@ export class ArmMFDs {
       const W = 0.3, H = 0.19;
       const bez = new THREE.Mesh(new THREE.BoxGeometry(W + 0.03, H + 0.03, 0.026), this.dark); bez.position.z = -0.014; scr.add(bez);
       const face = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false })); face.position.z = 0.0005; scr.add(face);
-      const hub = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.05, 0.03), this.metal); hub.position.z = -0.04; scr.add(hub);
+      // v4.1: rigid VESA-style bracket on the screen back: plate + stub + clevis; the arm hinges at the clevis (local z -0.12), never through the screen
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.09, 0.012), this.metal); plate.position.z = -0.033; scr.add(plate);
+      const stub = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.016, 0.08, 10), this.metal); stub.rotation.x = Math.PI / 2; stub.position.z = -0.079; scr.add(stub);
+      for (const sx of [-1, 1]) { const ck = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.04, 0.04), this.dark); ck.position.set(sx * 0.024, 0, -0.12); scr.add(ck); }
+      const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.06, 8), this.metal); pin.rotation.z = Math.PI / 2; pin.position.z = -0.12; scr.add(pin);
       for (const sx of [-1, 1]) { const h = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.06, 0.02), this.metal); h.position.set(sx * (W / 2 + 0.024), 0, -0.01); scr.add(h); }
       const mount = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.05, 12), this.dark); mount.position.copy(b2t(base)); grp.add(mount);
+      const sh = new THREE.Mesh(new THREE.SphereGeometry(0.03, 12, 8), this.metal); sh.position.copy(b2t(base)); grp.add(sh);
       grp.add(s1, s2, j1, j2, scr);
       const D = b2t(dep), S = b2t(stow);
       const look = (pos: THREE.Vector3, tgt: THREE.Vector3) => { const m = new THREE.Matrix4().lookAt(tgt, pos, new THREE.Vector3(0, 1, 0)); return new THREE.Quaternion().setFromRotationMatrix(m); };
@@ -51,8 +56,11 @@ export class ArmMFDs {
     for (const a of r.arms) {
       const p = a.stow.clone().lerp(a.dep, e); const q = a.qs.clone().slerp(a.qd, Math.min(1, e * 1.2));
       a.scr.position.copy(p); a.scr.quaternion.copy(q);
-      const back = new THREE.Vector3(0, 0, -0.06).applyQuaternion(q).add(p);                 // wrist behind the screen
-      const elbow = a.base.clone().lerp(back, 0.5).addScaledVector(a.bend, 0.4 + 1.6 * Math.sin(e * Math.PI) * 0.5 + 0.6 * e);
+      const back = new THREE.Vector3(0, 0, -0.12).applyQuaternion(q).add(p);                 // wrist = bracket clevis behind the screen
+      // elbow in screen space: behind the screen plane and past the screen edge on the base's side, so neither segment crosses the panel
+      const qi = q.clone().invert(); const bl = a.base.clone().sub(p).applyQuaternion(qi);
+      const sy = bl.y >= 0 ? 1 : -1; const el = new THREE.Vector3(THREE.MathUtils.clamp(bl.x * 0.4, -0.12, 0.12), sy * Math.max(0.24, Math.abs(bl.y) * 0.45), -0.3);
+      const elbow = el.applyQuaternion(q).add(p);
       this.segment(a.seg1, a.base, elbow); this.segment(a.seg2, elbow, back); a.j1.position.copy(elbow); a.j2.position.copy(back);
     }
     r.grp.visible = true;

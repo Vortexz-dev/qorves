@@ -7,6 +7,8 @@
   import { watchShip } from '../../../../ship/live';
   import { stats, part, BRAND, chassisOf, startDoc, type ShipDoc, type Engine, type Core } from '../../../../ship/sys';
   import { wm } from '../../../../desktop/wm.svelte';
+  import { session } from '../../../../lib/session.svelte';
+  import { backend } from '../../../../lib/backend';
 
   let host: HTMLDivElement; let scene: ShipScene | null = null;
   let ready = $state(false), prog = $state(0), label = $state('BAŞLATILIYOR'), fail = $state('');
@@ -35,7 +37,7 @@
         room: (n) => (room = n),
         deck: (l) => { toast = l; setTimeout(() => (toast = ''), 2600); },
         error: (m) => (fail = m),
-      }, { quality, data });
+      }, { quality, data, net: backend.kind === 'firebase' && session.user ? { uid: session.user.uid, name: session.user.character?.name || session.user.username } : null });
     } catch (e) { fail = String((e as Error)?.message ?? e); }
     if (new URLSearchParams(location.search).has('qc')) (window as unknown as { __kv: unknown }).__kv = scene;
     const stop = watchShip((s) => { if (s) scene?.setData(toData(s)); });

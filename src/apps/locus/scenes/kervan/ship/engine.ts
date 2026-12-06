@@ -22,6 +22,7 @@ import { buildShell } from './shell';
 import { ScreenSys, type ShipData } from './screens';
 import { Steam, Dust, makeFlow, makeHolo } from './fx';
 import { Grabber, type OccDef } from './grab';
+import { ShipNet } from './mp';
 import { ArmMFDs } from './arms';
 const NPOOL = 14, NSHADOW = 3, LK = 0.55;
 const ROOM_GAIN: Record<string, number> = { cockpit: 3.2, core: 2.2, engine: 2.6, vest: 1.3, sleep: 2.4 };
@@ -70,12 +71,14 @@ export class ShipScene {
   private moodId: SMood = 'park'; private cur = { R: 1, G: 0.8, B: 0.9, A: 1, exp: 1, lamp: new THREE.Color(), strip: new THREE.Color(), neon: new THREE.Color() };
   private room = ''; private vis = new Set<string>(); private shutR = new Map<string, number>(); private shutterT = 0; private shake = 0;
   private raf = 0; private dead = false; private paused = false; private ro: ResizeObserver; private fpsN = 0; private fpsT = 0; private t = 0; quality: Quality; private auto: boolean; private dpr = 1; private slow = 0;
-  private lowerP: Promise<void> | null = null; private camBase = new THREE.Vector3();
+  private shadowN = 0; private lowerP: Promise<void> | null = null; private camBase = new THREE.Vector3();
 
-  constructor(private host: HTMLElement, private hooks: Hooks, opts: { quality: 'auto' | Quality; data: ShipData }) {
+  private net: ShipNet | null = null; private netUser: { uid: string; name: string } | null = null;
+  constructor(private host: HTMLElement, private hooks: Hooks, opts: { quality: 'auto' | Quality; data: ShipData; net?: { uid: string; name: string } | null }) {
+    this.netUser = opts.net ?? null;
     this.auto = opts.quality === 'auto'; this.quality = opts.quality === 'low' ? 'low' : 'high'; this.data = opts.data;
     const r = (this.r = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false }));
-    r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1; r.info.autoReset = false; r.setClearColor('#000000'); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1; r.info.autoReset = false; r.setClearColor('#000000'); r.shadowMap.enabled = true; r.shadowMap.autoUpdate = false; /* v4.1: shadow maps re-rendered every 3rd frame (was every frame: 3 shadow passes = most of the 5M tris) */ r.shadowMap.type = THREE.PCFSoftShadowMap;
     r.domElement.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;outline:none'; r.domElement.tabIndex = 0; host.appendChild(r.domElement);
     this.cam = new THREE.PerspectiveCamera(this.fov, 1, 0.03, 6000); this.cam.rotation.order = 'YXZ';
     this.pmrem = new THREE.PMREMGenerator(r);
@@ -138,6 +141,7 @@ export class ShipScene {
     P(0.97, 'GÖLGELENDİRİCİLER'); await this.r.compileAsync(this.scene, this.cam).catch(() => {});
     if (this.dead) return;
     this.screens.drawAll(this.dataNow());
+    if (this.netUser) { this.net = new ShipNet(this.scene); this.net.start(this.netUser.uid, this.netUser.name); }  // M5 multiplayer (RTDB)
     this.loop(); this.hooks.ready();
     // lower deck in the background
     if (this.man.decks.L) this.lowerP = this.loadDeck('L', () => {}).then(() => { if (this.dead) return; this.addFx('L'); this.initEmitters(); this.captureEnvs(['L']); this.updateRoom(true); this.hooks.deck('ALT GÜVERTE HAZIR'); }).catch((e) => console.warn('lower deck', e));
@@ -181,6 +185,11 @@ export class ShipScene {
         m.material = nmats.length === 1 ? nmats[0] : nmats; room.objs.push(m);
       } else if (nm.startsWith('GL_')) {
         // v3: grow every glass pane 2 cm per side under its frame so no sliver between glass and frame can show space
+        // v4.1: positions are meshopt-quantized (normalized Int16 + node scale): transforming them in place clamped to [-1,1] and
+        // threw the living-room window pane 2.6 m into the room (Phoenix's floating white pane). Bake to float world space first.
+        { const src = m.geometry; const pa = src.attributes.position; const f = new Float32Array(pa.count * 3); for (let i = 0; i < pa.count; i++) { f[i * 3] = pa.getX(i); f[i * 3 + 1] = pa.getY(i); f[i * 3 + 2] = pa.getZ(i); }
+          const ng = new THREE.BufferGeometry(); ng.setAttribute('position', new THREE.Float32BufferAttribute(f, 3)); if (src.index) ng.setIndex(Array.from(src.index.array as ArrayLike<number>));
+          m.updateMatrix(); ng.applyMatrix4(m.matrix); ng.computeVertexNormals(); m.geometry = ng; m.position.set(0, 0, 0); m.quaternion.identity(); m.scale.set(1, 1, 1); m.updateMatrix(); }
         const g = m.geometry; g.computeBoundingBox(); const bb = g.boundingBox!; const c = bb.getCenter(new THREE.Vector3()); const sz = bb.getSize(new THREE.Vector3());
         g.translate(-c.x, -c.y, -c.z); g.scale(1 + 0.04 / Math.max(sz.x, 0.04), 1 + 0.04 / Math.max(sz.y, 0.04), 1 + 0.04 / Math.max(sz.z, 0.04)); g.translate(c.x, c.y, c.z);
         m.material = this.magenta ? new THREE.MeshBasicMaterial({ color: '#00ff00', side: THREE.DoubleSide }) : this.glassM; m.renderOrder = 6; room.objs.push(m); room.glass = true; }
@@ -376,7 +385,7 @@ export class ShipScene {
 
   /** F / E: sit, lie, stand up, or trigger the nearest interactable */
   use() {
-    if (this.seat) { const st = this.seat.stand as V3 | undefined; this.seatFrom.copy(this.camBase); if (st) { const f = this.nav.nearest(st[0], st[1], this.seat.p[2] - 1.0) ?? [st[0], st[1], this.P[2]]; this.P = [f[0], f[1], f[2]]; } this.seat = null; this.seatT = 0; this.audio.seat(false); this.arms?.set(null); this.setPrompt(); return; }
+    if (this.seat) { const st = this.seat.stand as V3 | undefined; this.seatFrom.copy(this.camBase); if (st) { const f = this.nav.nearest(st[0], st[1], st[2] + 0.05) ?? [st[0], st[1], st[2]]; /* v4.1: stand z = room floor (upper bunks used to snap onto the lower mattress / ceiling) */ this.P = [f[0], f[1], f[2]]; } this.seat = null; this.seatT = 0; this.audio.seat(false); this.arms?.set(null); this.setPrompt(); return; }
     const n = this.near; if (!n) return;
     if (n.kind === 'seat' || n.kind === 'bunk') { this.seatFrom.copy(this.camBase); this.seat = n; this.seatT = 0; this.yaw = Number(n.yaw ?? 0); this.pitch = n.kind === 'bunk' ? 0.5 : -0.1; this.audio.seat(true); this.arms?.set(n.label); if (this.grab.held) this.grab.release(0.2); }
     else if (n.kind === 'door') { const d = this.doors.get(String(n.target)); if (d && !d.def.locked) { d.target = d.target > 0.5 ? 0 : 1; this.audio.doorAt([d.c.x, d.c.y, d.c.z], d.target > 0.5, true); } }
@@ -539,6 +548,12 @@ export class ShipScene {
     const dt = Math.min(0.1, this.clock.getDelta()); this.t += dt;
     this.doorsStep(dt); this.actsStep(dt); this.step(dt); this.cam.updateMatrixWorld(); this.grab.update(dt, this.cam); this.arms?.update(dt, this.data, this.room === 'cockpit'); this.animate(dt); this.applyMood(false, dt); this.lightsStep(dt);
     this.grade.uniforms.uTime.value = this.t;
+    if (this.net) {
+      const sk = this.seat ? (this.seat.kind === 'bunk' ? 'bunk' : 'seat') : '';
+      const px = this.seat ? this.camBase.x : this.P[0], py = this.seat ? -this.camBase.z : this.P[1], pz = this.seat ? this.camBase.y - 1.2 : this.P[2];
+      this.net.publish({ x: px, y: py, z: pz, yaw: this.yaw, s: sk, room: this.room }, performance.now()); this.net.update(this.vis);
+    }
+    this.shadowN = (this.shadowN + 1) % 3; if (this.shadowN === 0) this.r.shadowMap.needsUpdate = true;
     this.r.info.reset(); this.composer.render();
     this.fpsN++; this.fpsT += dt;
     if (this.fpsT > 0.5) {
@@ -559,10 +574,11 @@ export class ShipScene {
   qcPose(x: number, y: number, z: number, yaw: number, pitch: number) { this.seat = null; this.seatT = 1; this.P = [x, y, z]; this.eyeZ = z + this.eyeH; this.yaw = yaw; this.pitch = pitch; this.updateRoom(true); }
   qcCam(x: number, y: number, z: number, yaw: number, pitch: number, fov = 72) { this.qcPose(x, y, z - this.eyeH, yaw, pitch); this.fov = fov; }
   qcKey(code: string, down: boolean) { if (down) this.keys.add(code); else this.keys.delete(code); }
-  get qcState() { return { P: [...this.P], room: this.room, vis: [...this.vis], seat: this.seat?.label ?? '', near: this.near?.label ?? '', doors: Object.fromEntries([...this.doors].map(([k, d]) => [k, Math.round(d.open * 100) / 100])), calls: this.r.info.render.calls, tris: this.r.info.render.triangles, lower: !!this.rooms.get('vest')?.loaded, zoom: this.zoom, audio: this.audio.state, alog: this.audio.log.slice(-12).map((x) => x.ev), arms: this.arms?.state, props: this.grab.props.length, held: this.grab.held?.id ?? '', lightOff: [...this.lightOff] }; }
+  get qcState() { return { mp: this.net?.debug ?? null, P: [...this.P], room: this.room, vis: [...this.vis], seat: this.seat?.label ?? '', near: this.near?.label ?? '', doors: Object.fromEntries([...this.doors].map(([k, d]) => [k, Math.round(d.open * 100) / 100])), calls: this.r.info.render.calls, tris: this.r.info.render.triangles, lower: !!this.rooms.get('vest')?.loaded, zoom: this.zoom, audio: this.audio.state, alog: this.audio.log.slice(-12).map((x) => x.ev), arms: this.arms?.state, props: this.grab.props.length, held: this.grab.held?.id ?? '', lightOff: [...this.lightOff] }; }
   get lowerReady() { return this.lowerP; }
 
   dispose() {
+    this.net?.stop(); this.net = null;
     this.dead = true; cancelAnimationFrame(this.raf); this.ro.disconnect(); this.unlock();
     const el = this.r.domElement;
     removeEventListener('keydown', this.onKey); removeEventListener('keyup', this.onKey); el.removeEventListener('pointerdown', this.onDown); removeEventListener('pointerup', this.onUp); removeEventListener('pointermove', this.onMove);

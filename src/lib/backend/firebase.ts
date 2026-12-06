@@ -16,7 +16,7 @@ export const firebaseConfig = {
   messagingSenderId: '285999705743',
   appId: '1:285999705743:web:ba86689beb5223757e8afa',
 };
-const app = initializeApp(firebaseConfig);
+export const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const db = getFirestore(app);
 // Yerel test: yalnız localhost'ta ve ?emu=1 iken Firebase emülatörlerine bağlan (canlı sitede etkisiz).
