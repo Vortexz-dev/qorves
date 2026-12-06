@@ -33,7 +33,9 @@ export function buildShell(man: Manifest & { viewports?: Viewport[]; shell?: { h
         if (gap < nb) { nb = gap; plane = (face + f2) / 2; }
       }
       if (k === 2 && side < 0 && nb > 1e8) plane = face - 0.035;
-      const e = 0.06; const a0 = lo[ia] - e, a1 = hi[ia] + e, b0 = lo[ib] - e, b1 = hi[ib] + e;
+      const e = 0.06; let a0 = lo[ia] - e, a1 = hi[ia] + e, b0 = lo[ib] - e, b1 = hi[ib] + e;
+      // v4.2: the lowest room (core pit) has no neighbour below: its floor plate must reach the (neighbour-shifted) wall plates, and the wall plates reach below the floor plate
+      if (d.box[4] < -0.5) { if (k === 2 && side < 0) { a0 -= 0.3; a1 += 0.3; b0 -= 0.3; b1 += 0.3; } else if (k !== 2) { b0 -= 0.35; a0 -= 0.3; a1 += 0.3; } }
       const holes: Rect[] = [];
       for (const dr of man.doors) {
         if (dr.room !== id && dr.room2 !== id) continue;
