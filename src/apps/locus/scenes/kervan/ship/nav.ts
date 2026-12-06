@@ -31,7 +31,7 @@ export class Nav {
     for (let k = 0; k < 8; k++) {
       const a = (k / 8) * Math.PI * 2; const g = this.floorAt(x + Math.cos(a) * r, y + Math.sin(a) * r, f, 0.5, 0.65);
       if (Number.isNaN(g) && ++miss > 2) return NaN;
-      const g2 = this.floorAt(x + Math.cos(a) * r * 0.5, y + Math.sin(a) * r * 0.5, f, 0.5, 0.65); if (Number.isNaN(g2) && ++miss2 > 0) return NaN;
+      const g2 = this.floorAt(x + Math.cos(a) * r * 0.5, y + Math.sin(a) * r * 0.5, f, 0.5, 0.65); if (Number.isNaN(g2) && ++miss2 > 1) return NaN;
     }
     return f;
   }

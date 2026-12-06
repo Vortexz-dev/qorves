@@ -40,7 +40,7 @@ export function buildShell(man: Manifest & { viewports?: Viewport[]; shell?: { h
         const nk = Math.abs(dr.n[0]) > 0.7 ? 0 : Math.abs(dr.n[1]) > 0.7 ? 1 : 2; if (nk !== k || Math.abs(dr.p[k] - plane) > 0.4) continue;
         const uk = Math.abs(dr.u[0]) > 0.7 ? 0 : Math.abs(dr.u[1]) > 0.7 ? 1 : 2; const zb = dr.p[2] - 1.0;
         const r: number[] = [0, 0, 0, 0]; const put = (ax: number, l: number, h: number) => { if (ax === ia) { r[0] = l; r[2] = h; } else { r[1] = l; r[3] = h; } };
-        put(uk, dr.p[uk] - dr.w / 2 - 0.01, dr.p[uk] + dr.w / 2 + 0.01); put(2, zb - 0.01, zb + dr.h + 0.01);
+        put(uk, dr.p[uk] - dr.w / 2 - 0.01, dr.p[uk] + dr.w / 2 + 0.01); put(2, zb + 0.015, zb + dr.h + 0.01);
         if (uk === 2) continue; holes.push(r as Rect);
       }
       for (const vp of man.viewports ?? []) {
