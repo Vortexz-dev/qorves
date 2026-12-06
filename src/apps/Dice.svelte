@@ -1,13 +1,18 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { session } from '../lib/session.svelte';
-  import { parse, roll, DICE, fmtMod, discordPayload } from '../lib/dice';
+  import { parse, roll, DICE, fmtMod, discordPayload, postHook, breakdown } from '../lib/dice';
   import { saveRoll, watchRolls, diceHook, type Roll } from '../lib/live';
   import { sfx } from '../lib/sfx';
   let { onrolled, compact = false }: { onrolled?: (r: Roll) => void; compact?: boolean; arg?: unknown; win?: unknown } = $props();
   const u = session.user!;
   let pool = $state<Record<number, number>>({}), mod = $state(0), adv = $state<'' | 'adv' | 'dis'>(''), custom = $state(''), label = $state('');
   let hist = $state<Roll[]>([]), cur = $state<Roll | null>(null), phase = $state<'idle' | 'roll' | 'land'>('idle'), flick = $state<number[]>([]), err = $state(''), sent = $state('');
+  type Preset = { name: string; expr: string };
+  const ls = (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
+  let toDiscord = $state(ls('qv.dice.discord', '1') === '1'), presets = $state<Preset[]>(JSON.parse(ls('qv.dice.presets', '[]'))), open = $state<string | null>(null), lastR = $state<Roll | null>(null), resend = $state(false);
+  $effect(() => { try { localStorage.setItem('qv.dice.discord', toDiscord ? '1' : '0'); localStorage.setItem('qv.dice.presets', JSON.stringify(presets.slice(0, 12))); } catch { /* */ } });
+  const stats = $derived.by(() => { const n = hist.length; if (!n) return null; return { n, n20: hist.filter((r) => r.nat === 'nat20').length, n1: hist.filter((r) => r.nat === 'nat1').length, best: Math.max(...hist.map((r) => r.total)) }; });
   const poolExpr = $derived(DICE.filter((d) => pool[d]).map((d) => `${pool[d]}d${d}`).join('+') + fmtMod(mod));
   const expr = $derived(custom.trim() || poolExpr);
   const p = $derived(parse(expr));
@@ -18,7 +23,7 @@
   const clear = () => { pool = {}; mod = 0; custom = ''; adv = ''; };
   const shape = (d: number) => d === 4 ? 'M50 8 94 88H6z' : d === 6 ? 'M12 12h76v76H12z' : d === 8 ? 'M50 4 94 50 50 96 6 50z' : d === 10 ? 'M50 4 92 40 50 96 8 40z' : d === 12 ? 'M50 4 95 37 78 92H22L5 37z' : d === 100 ? 'M50 4 92 40 50 96 8 40z' : 'M50 3 93 27v46L50 97 7 73V27z';
   async function go() {
-    err = ''; if (!p) { err = 'Geçersiz ifade. Örnek: 2d6+3, d20-2, 1d8+1d4'; sfx.error(); return; }
+    err = ''; sent = ''; resend = false; if (!p) { err = 'Geçersiz ifade. Örnek: 2d6+3, d20-2, 1d8+1d4'; sfx.error(); return; }
     if (phase === 'roll') return;
     const res = roll(p, advOk ? adv : '');
     const r: Roll = { uid: u.uid, user: u.username, char: u.character?.name ?? (u.role === 'dm' ? 'Dungeon Master' : ''), expr: expr.replace(/\s+/g, ''), ...res, at: Date.now(), ...(label.trim() ? { label: label.trim().slice(0, 60) } : {}) };
@@ -29,11 +34,19 @@
     if (r.nat === 'nat20') setTimeout(sfx.crit, 120); else if (r.nat === 'nat1') setTimeout(sfx.fumble, 120);
     saveRoll(r).catch(() => (err = 'Atış kaydedilemedi (bağlantı).'));
     onrolled?.(r);
-    const hook = await diceHook();
-    if (hook) { const w = session.world ? `SS ${session.world.year} · Gün ${session.world.day}` : '';
-      fetch(hook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(discordPayload(r, w)) }).then((x) => (sent = x.ok ? 'Discord kanalına iletildi' : 'Discord iletimi başarısız')).catch(() => (sent = 'Discord iletimi başarısız')); }
+    lastR = r; await send(r);
   }
-  const keyd = (e: KeyboardEvent) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName !== 'BUTTON') go(); };
+  async function send(r: Roll) {
+    if (!toDiscord) { sent = 'Gizli atış: Discord\'a gönderilmedi'; resend = false; return; }
+    const hook = await diceHook(); if (!hook) return;
+    const w = session.world ? `SS ${session.world.year} · Gün ${session.world.day}` : '';
+    const ok = await postHook(hook, discordPayload(r, w));
+    sent = ok ? 'Discord kanalına iletildi' : 'Discord iletimi başarısız'; resend = !ok;
+  }
+  const reuse = (r: Roll) => { custom = r.expr; label = r.label ?? ''; adv = r.adv; };
+  const savePreset = () => { const e = expr.trim(); if (!p || !e) return; if (presets.some((x) => x.expr === e && x.name === (label.trim() || e))) return; presets = [{ name: label.trim() || e, expr: e }, ...presets].slice(0, 12); sfx.click(); };
+  const usePreset = (x: Preset) => { custom = x.expr; label = x.name === x.expr ? '' : x.name; adv = ''; sfx.click(); };
+  const keyd = (e: KeyboardEvent) => { const t = e.target as HTMLElement; if (e.key === 'Enter' && t.tagName !== 'BUTTON') go(); else if (e.key === ' ' && t.tagName !== 'INPUT' && t.tagName !== 'BUTTON') { e.preventDefault(); go(); } };
   const parts = Array.from({ length: 26 }, (_, i) => ({ a: (i / 26) * 360 + Math.random() * 10, d: 80 + Math.random() * 140, s: 3 + Math.random() * 5 }));
 </script>
 <div class="dz" class:compact role="presentation" onkeydown={keyd}>
@@ -49,6 +62,9 @@
     <div class="row"><span class="mono h">ETİKET</span><input class="inp ex" bind:value={label} placeholder="örn. Saldırı, Algı, Hasar" maxlength="60" /></div>
     <div class="adv mono" class:off={!advOk} title={advOk ? '' : 'Avantaj / dezavantaj yalnız tek d20 atışında'}>
       <button class:on={adv === ''} onclick={() => (adv = '')}>NORMAL</button><button class="a" class:on={adv === 'adv'} onclick={() => (adv = 'adv')}>AVANTAJ</button><button class="d" class:on={adv === 'dis'} onclick={() => (adv = 'dis')}>DEZAVANTAJ</button></div>
+    <div class="row"><span class="mono h">KAYITLI ATIŞLAR <small>etiket ve ifadeyi kaydeder</small></span>
+      <div class="pre">{#each presets as x, i (x.name + x.expr)}<span class="pc"><button onclick={() => usePreset(x)} title={x.expr}>{x.name}</button><button class="x" aria-label="Sil" onclick={() => (presets = presets.filter((_, j) => j !== i))}>×</button></span>{:else}<em class="none mono">Henüz yok.</em>{/each}<button class="pc add mono" disabled={!p} onclick={savePreset}>+ KAYDET</button></div></div>
+    <label class="dc mono"><input type="checkbox" bind:checked={toDiscord} /> Discord'a gönder{#if !toDiscord}<small>gizli atış</small>{/if}</label>
     <div class="act"><button class="btn ghost" onclick={clear}>Temizle</button><button class="btn go" disabled={!p || phase === 'roll'} onclick={go}>AT · {expr || '—'}{advOk && adv ? (adv === 'adv' ? ' (AV)' : ' (DZ)') : ''}</button></div>
     {#if err}<div class="err mono">{err}</div>{/if}
   </section>
@@ -66,9 +82,9 @@
       {#if phase === 'land'}
         <div class="res">
           <div class="tot" data-t={cur.total}>{cur.total}</div>
-          <div class="mono br">{cur.groups.map((g) => (g.keep ? `2d20 [${g.vals.join(', ')}] → ${g.vals[g.keep[0]]}` : `${Math.abs(g.n)}d${g.d} [${g.vals.join(', ')}]`)).join(' + ')}{cur.mod ? ' ' + fmtMod(cur.mod) : ''}{cur.adv ? (cur.adv === 'adv' ? ' · AVANTAJ' : ' · DEZAVANTAJ') : ''}</div>
+          <div class="mono br">{breakdown(cur)}{cur.adv ? (cur.adv === 'adv' ? ' · AVANTAJ' : ' · DEZAVANTAJ') : ''}</div>
           {#if cur.nat === 'nat20'}<div class="nat g mono" data-t="KRİTİK BAŞARI">KRİTİK BAŞARI</div>{:else if cur.nat === 'nat1'}<div class="nat r mono" data-t="KRİTİK BAŞARISIZLIK">KRİTİK BAŞARISIZLIK</div>{/if}
-          {#if sent}<div class="mono sent">{sent}</div>{/if}
+          {#if sent}<div class="mono sent">{sent}{#if resend && lastR}<button class="rs" onclick={() => lastR && send(lastR)}>Tekrar gönder</button>{/if}</div>{/if}
         </div>
         {#if cur.nat}<div class="burst">{#each parts as q, i (i)}<i style:--a="{q.a}deg" style:--d="{q.d}px" style:--s="{q.s}px"></i>{/each}</div>{/if}
       {/if}
@@ -76,8 +92,14 @@
   </section>
   <aside class="hist">
     <div class="mono h">GEÇMİŞ</div>
+    {#if stats}<div class="st mono"><span>{stats.n}<small>atış</small></span><span class="g">{stats.n20}<small>nat20</small></span><span class="r">{stats.n1}<small>nat1</small></span><span>{stats.best}<small>en yük.</small></span></div>{/if}
     {#each hist as r (r.id)}
-      <div class="hr" class:g={r.nat === 'nat20'} class:r={r.nat === 'nat1'}><b>{r.total}</b><span class="mono">{r.expr}{r.adv ? (r.adv === 'adv' ? ' AV' : ' DZ') : ''}</span>{#if r.label}<em>{r.label}</em>{/if}<small class="mono">{new Date(r.at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}</small></div>
+      <div class="hr" class:g={r.nat === 'nat20'} class:r={r.nat === 'nat1'} class:o={open === r.id}>
+        <button class="hb" onclick={() => (open = open === r.id ? null : (r.id ?? null))} title="Ayrıntı">
+          <b>{r.total}</b><span class="mono">{r.expr}{r.adv ? (r.adv === 'adv' ? ' AV' : ' DZ') : ''}</span>{#if r.label}<em>{r.label}</em>{/if}<small class="mono">{new Date(r.at).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</small>
+        </button>
+        {#if open === r.id}<div class="hd mono">{breakdown(r)}<button onclick={() => reuse(r)}>Bu ifadeyi kur</button></div>{/if}
+      </div>
     {:else}<div class="none mono">Henüz atış yok.</div>{/each}
   </aside>
 </div>
@@ -136,7 +158,13 @@
   .n1 .burst i{background:var(--rd);box-shadow:0 0 10px var(--rd);border-radius:0;width:calc(var(--s) * 2);height:2px}
   @keyframes bu{to{transform:rotate(var(--a)) translateX(var(--d));opacity:0}}
   .hist{border-left:1px solid var(--line);padding:12px;overflow:auto;display:flex;flex-direction:column;gap:6px}
-  .hr{display:grid;grid-template-columns:auto 1fr;gap:0 8px;padding:6px 8px;border-left:2px solid var(--line);background:rgba(255,255,255,.02)}
+  .hr{border-left:2px solid var(--line);background:rgba(255,255,255,.02)}
+  .hb{all:unset;box-sizing:border-box;width:100%;cursor:pointer;display:grid;grid-template-columns:auto 1fr;gap:0 8px;padding:6px 8px}.hb:hover{background:rgba(0,240,255,.06)}.hb:focus-visible{outline:1px solid var(--cy)}
+  .hd{padding:4px 8px 8px;font-size:10.5px;color:var(--mut);display:flex;flex-direction:column;gap:6px;align-items:flex-start}.hd button{background:none;border:1px solid var(--line);color:var(--cy);font:inherit;font-size:10px;padding:3px 7px;cursor:pointer}.hd button:hover{border-color:var(--cy)}
+  .st{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;font-size:15px;color:var(--ye)}.st span{display:flex;flex-direction:column;align-items:center;padding:4px 0;border:1px solid var(--line)}.st small{font-size:7.5px;letter-spacing:.1em;color:var(--mut)}.st .g{color:#39ff8a}.st .r{color:var(--rd)}
+  .pre{display:flex;flex-wrap:wrap;gap:5px}.pc{display:inline-flex;border:1px solid var(--line);background:rgba(0,240,255,.04)}.pc button{all:unset;cursor:pointer;padding:3px 7px;font-size:11px;color:var(--tx)}.pc button:hover{background:rgba(0,240,255,.14)}.pc .x{color:var(--mut);padding:3px 5px}.pc.add{all:unset;cursor:pointer;font-size:10px;letter-spacing:.12em;color:var(--cy);border:1px dashed var(--line);padding:3px 7px}.pc.add:disabled{opacity:.4;cursor:default}
+  .dc{display:flex;align-items:center;gap:7px;font-size:10.5px;letter-spacing:.1em;color:var(--tx);cursor:pointer}.dc small{color:var(--ye);margin-left:4px}
+  .rs{margin-left:8px;background:none;border:1px solid var(--rd);color:var(--rd);font:inherit;font-size:10px;padding:2px 7px;cursor:pointer}
   .hr b{grid-row:span 2;font-family:var(--f-disp);font-size:20px;color:var(--ye);align-self:center}.hr span{font-size:11.5px}.hr em{font-style:normal;font-size:11px;color:var(--mut)}.hr small{font-size:9.5px;color:var(--mut)}
   .hr.g{border-color:#39ff8a}.hr.g b{color:#39ff8a}.hr.r{border-color:var(--rd)}.hr.r b{color:var(--rd)}
   .none{color:var(--mut);font-size:11px}

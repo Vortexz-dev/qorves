@@ -12,7 +12,7 @@ export interface RecStatus {
   rec: { id: string; n: number; startedAt: number; users: { id: string; name: string }[]; mb: number; gaps: number; down: boolean } | null;
   proc: { id: string; n: number; step: string; pct: number } | null;
   whisper: { state: 'missing' | 'downloading' | 'ready' | 'error'; pct: number; msg: string; gpu: boolean };
-  transcripts: { id: string; n: number; file: string; at: number; lines: number; dmOk: boolean; err: string }[];
+  transcripts: { id: string; n: number; file: string; at: number; lines: number; dmOk: boolean; err: string; audio?: boolean }[];
   pending: { id: string; n: number; startedAt: number; endedAt: number | null }[];
   ack: { id: string; ok: boolean; msg: string; at: number } | null; audioMB: number; err: string;
 }

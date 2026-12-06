@@ -56,6 +56,7 @@
   }
   async function doUnpublish() { if (sel && (await ask('Taslağa alınsın mı?', 'Oyuncular artık bu oturumu göremez. Discord duyurusu geri alınmaz.', 'Taslağa al', true))) { await unpublish(sel.id); cs.click(); say('Taslağa alındı.'); } }
   async function doDelete() { if (sel && (await ask(`Session ${sel.n} silinsin mi?`, 'Bu Chronicle kaydı kalıcı olarak silinir.', 'Sil', true))) { const id = sel.id; cur = ''; await removeChronicle(id); cs.error(); say('Silindi.'); } }
+  const annHint = (e?: string | null) => (!e ? '' : /kanal|access|50001|50013|permission/i.test(e) ? `${e} — Discord'da duyuru kanalının izinlerinde QORVES Recorder botuna "Kanalı Gör" ve "Mesaj Gönder" ver, sonra "Tekrar duyur"a bas.` : e);
   const annState = $derived(!sel || sel.status !== 'published' ? '' : sel.announce === false ? 'DUYURU KAPALI' : sel.announceErr ? 'DUYURU HATASI' : sel.announcedAt ? (sel.announceMsg ? 'DUYURULDU' : 'DUYURULUYOR') : 'DUYURU BEKLİYOR');
   const fmtD = (ms: number) => new Date(ms).toLocaleDateString('tr-TR', { timeZone: 'Europe/Istanbul', day: '2-digit', month: '2-digit', year: 'numeric' });
   void rec;
@@ -78,7 +79,7 @@
       </ol>
     {#if isDM}
         <div class="dmbar"><span class="dh mono">DM KONSOLU</span><div class="chips">
-          {#if sel}<span class={'chip mono ' + sel.status}>{sel.status === 'published' ? 'YAYINDA' : 'TASLAK'}</span>{#if annState}<span class="chip mono ann" class:bad={!!sel.announceErr} title={sel.announceErr ?? ''}>{annState}</span>{/if}{/if}</div>
+          {#if sel}<span class={'chip mono ' + sel.status}>{sel.status === 'published' ? 'YAYINDA' : 'TASLAK'}</span>{#if annState}<span class="chip mono ann" class:bad={!!sel.announceErr} title={annHint(sel.announceErr)}>{annState}</span>{/if}{/if}</div>
           <button onclick={() => { cs.click(); edit = 'new'; }} onmouseenter={cs.hover}>Yeni</button>
           {#if sel}
             <button onclick={() => { cs.click(); edit = full; }} onmouseenter={cs.hover}>Düzenle</button>

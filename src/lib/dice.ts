@@ -27,17 +27,36 @@ export function roll(p: Parsed, adv: '' | 'adv' | 'dis'): Pick<Roll, 'groups' | 
   return { groups, mod: p.mod, adv: useAdv, total, nat };
 }
 export const fmtMod = (m: number) => (m > 0 ? '+' + m : m < 0 ? String(m) : '');
-/** Discord kanalına gömülü mesaj (webhook). */
+/** Atışın tek satırlık dökümü: "2d6 [3, 5] +2" (avantajda atılan ikili ve tutulan işaretli). */
+export function breakdown(r: Roll, md = false) {
+  const g = r.groups.map((x) => {
+    const sg = x.n < 0 ? '−' : '', vs = x.vals.map((v, i) => (x.keep ? (x.keep.includes(i) ? (md ? `**${v}**` : `${v}`) : (md ? `~~${v}~~` : `(${v})`)) : `${v}`)).join(', ');
+    return `${sg}${x.keep ? '2d20' : Math.abs(x.n) + 'd' + x.d} [${vs}]`;
+  }).join(' + ');
+  return g + (r.mod ? ' ' + (r.mod > 0 ? '+ ' + r.mod : '− ' + Math.abs(r.mod)) : '');
+}
+/** Oyuncu girdisi (etiket/isim) Discord'da etiket/biçim bozmasın. */
+const clean = (t: string, n: number) => t.replace(/([`*_~|>\\])/g, '\\$1').replace(/@/g, '@\u200b').replace(/\s+/g, ' ').trim().slice(0, n);
+/** Discord kanalına gömülü mesaj (webhook). Sade: başlıkta kim/ne, büyük toplam, altında zar dökümü. */
 export function discordPayload(r: Roll, world?: string) {
-  const dice = r.groups.map((g) => `d${g.d}: ${g.vals.map((v, i) => (g.keep ? (g.keep.includes(i) ? `**${v}**` : `~~${v}~~`) : `${v}`)).join(', ')}`).join('\n');
+  const who = clean(r.char || r.user, 60), lab = r.label ? clean(r.label, 60) : '';
   const color = r.nat === 'nat20' ? 0x39ff8a : r.nat === 'nat1' ? 0xff2a55 : 0x00f0ff;
-  const title = (r.nat === 'nat20' ? '✦ DOĞAL 20 · ' : r.nat === 'nat1' ? '✖ DOĞAL 1 · ' : '🎲 ') + `${r.char || r.user}`;
-  const fields = [
-    { name: 'Atış', value: '`' + r.expr + '`' + (r.label ? ` · ${r.label}` : ''), inline: true },
-    { name: 'Toplam', value: `**${r.total}**`, inline: true },
-    { name: 'Zarlar', value: dice || '—', inline: false },
-    { name: 'Değiştirici', value: r.mod ? fmtMod(r.mod) : '0', inline: true },
-    { name: 'Avantaj', value: r.adv === 'adv' ? 'Avantajlı (2d20, iyisi)' : r.adv === 'dis' ? 'Dezavantajlı (2d20, kötüsü)' : 'Yok', inline: true },
-  ];
-  return { username: 'Qorves Zar Atıcı', embeds: [{ title, description: `Oyuncu: **${r.user}**${r.char ? ` · Karakter: **${r.char}**` : ''}`, color, fields, footer: { text: 'Qorves Zar Atıcı' + (world ? ' · ' + world : '') }, timestamp: new Date(r.at).toISOString() }] };
+  const tag = r.nat === 'nat20' ? '✦ DOĞAL 20' : r.nat === 'nat1' ? '✖ DOĞAL 1' : '';
+  const adv = r.adv === 'adv' ? ' · avantaj' : r.adv === 'dis' ? ' · dezavantaj' : '';
+  const title = `🎲 ${who}${lab ? ' — ' + lab : ''}`;
+  const desc = `# ${r.total}${tag ? '  ' + tag : ''}\n\`${clean(r.expr, 60)}\`${adv}\n${breakdown(r, true).slice(0, 900)}`;
+  const foot = [r.char && r.user !== r.char ? 'Oyuncu: ' + clean(r.user, 40) : '', world].filter(Boolean).join(' · ');
+  return { username: 'Qorves Zar Atıcı', allowed_mentions: { parse: [] as string[] }, embeds: [{ title, description: desc, color, footer: { text: 'Qorves Zar Atıcı' + (foot ? ' · ' + foot : '') }, timestamp: new Date(r.at).toISOString() }] };
+}
+/** Webhook'a gönder; 429'da retry_after kadar bekleyip bir kez daha dener. */
+export async function postHook(url: string, body: unknown): Promise<boolean> {
+  for (let k = 0; k < 2; k++) {
+    try {
+      const x = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (x.ok) return true;
+      if (x.status === 429 && k === 0) { const j = await x.json().catch(() => ({})); await new Promise((ok) => setTimeout(ok, Math.min(5000, Math.ceil((+j.retry_after || 1) * 1000)))); continue; }
+      return false;
+    } catch { if (k === 1) return false; await new Promise((ok) => setTimeout(ok, 800)); }
+  }
+  return false;
 }
