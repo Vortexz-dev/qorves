@@ -27,11 +27,11 @@ export class Nav {
   stand(x: number, y: number, z: number, r = 0.19): number {
     // v3: slimmer body ring (0.19 m), one ring sample may miss (thin frames / door jambs / stair stringers no longer wedge the player)
     const f = this.floorAt(x, y, z); if (Number.isNaN(f)) return NaN;
-    let miss = 0;
+    let miss = 0, miss2 = 0;
     for (let k = 0; k < 8; k++) {
       const a = (k / 8) * Math.PI * 2; const g = this.floorAt(x + Math.cos(a) * r, y + Math.sin(a) * r, f, 0.5, 0.65);
-      if (Number.isNaN(g) && ++miss > 1) return NaN;
-      const g2 = this.floorAt(x + Math.cos(a) * r * 0.5, y + Math.sin(a) * r * 0.5, f, 0.5, 0.65); if (Number.isNaN(g2)) return NaN;
+      if (Number.isNaN(g) && ++miss > 2) return NaN;
+      const g2 = this.floorAt(x + Math.cos(a) * r * 0.5, y + Math.sin(a) * r * 0.5, f, 0.5, 0.65); if (Number.isNaN(g2) && ++miss2 > 0) return NaN;
     }
     return f;
   }
