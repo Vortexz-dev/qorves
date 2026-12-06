@@ -1,0 +1,26 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "locus": {
+      "$scene": {
+        ".read": "auth != null && $scene.matches(/^[a-z0-9_-]{1,24}$/)",
+        "$uid": {
+          ".write": "auth != null && auth.uid === $uid && $scene.matches(/^[a-z0-9_-]{1,24}$/)",
+          ".validate": "newData.hasChildren(['n', 'x', 'y', 'z', 'yaw', 't'])",
+          "n": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 24" },
+          "c": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 15" },
+          "x": { ".validate": "newData.isNumber() && newData.val() >= -40 && newData.val() <= 40" },
+          "y": { ".validate": "newData.isNumber() && newData.val() >= -40 && newData.val() <= 40" },
+          "z": { ".validate": "newData.isNumber() && newData.val() >= -5 && newData.val() <= 15" },
+          "yaw": { ".validate": "newData.isNumber() && newData.val() >= -100 && newData.val() <= 100" },
+          "p": { ".validate": "newData.isNumber() && newData.val() >= -2 && newData.val() <= 2" },
+          "s": { ".validate": "newData.isString() && newData.val().length <= 8" },
+          "room": { ".validate": "newData.isString() && newData.val().length <= 12" },
+          "t": { ".validate": "newData.isNumber() && newData.val() <= now + 60000" },
+          "$other": { ".validate": false }
+        }
+      }
+    }
+  }
+}
