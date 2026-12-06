@@ -11,6 +11,7 @@ export class CockpitAudio {
   private noise!: AudioBuffer; private engG!: GainNode; private eng!: OscillatorNode; private alarmT = 0; private dead = false; private mood = 'park';
   private hissT = 6; private lp: P3 = [0, 0, 0]; private loops = new Map<string, { g: GainNode; stop: () => void }>();
   log: { t: number; ev: string }[] = [];
+  private flG!: GainNode; private flF!: BiquadFilterNode; private launchG = 0; private flT = 0; private flHum = 0;
   constructor() {
     try { const b = sfxBus(); if (!b.out) return; this.c = b.c; this.out = b.c.createGain(); this.out.gain.value = 0.0001; this.out.connect(b.out); } catch { return; }
     const c = this.c!, out = this.out!; out.gain.exponentialRampToValueAtTime(0.8, c.currentTime + 2.0);
@@ -29,6 +30,9 @@ export class CockpitAudio {
     // engine / core rooms: heavier machine tone (still tonal)
     this.roomG = c.createGain(); this.roomG.gain.value = 0; const rf = c.createBiquadFilter(); rf.type = 'lowpass'; rf.frequency.value = 300; rf.connect(this.roomG).connect(out);
     this.roomO = osc(41, 'triangle', 0.5, rf); osc(82, 'sine', 0.3, rf); osc(123, 'sine', 0.12, rf); lfo(0.6, 0.02, this.roomG.gain);
+    // v5 flight: cruise rush (filtered noise loop, silent until moving)
+    this.flG = c.createGain(); this.flG.gain.value = 0; this.flF = c.createBiquadFilter(); this.flF.type = 'lowpass'; this.flF.frequency.value = 300; this.flF.Q.value = 0.7; this.flF.connect(this.flG).connect(out);
+    { const sn = c.createBufferSource(); sn.buffer = this.noise; sn.loop = true; sn.connect(this.flF); sn.start(); this.nodes.push(sn); }
     const sched = () => { if (this.dead) return; this.event(); this.timers.push(window.setTimeout(sched, 3000 + Math.random() * 6000)); };
     this.timers.push(window.setTimeout(sched, 2500));
   }
@@ -125,7 +129,7 @@ export class CockpitAudio {
   }
   setMood(m: string) {
     this.mood = m; const c = this.c; if (!c) return; const t = c.currentTime;
-    this.engG.gain.setTargetAtTime(m === 'launch' ? 0.12 : 0, t, 0.8); this.eng.frequency.setTargetAtTime(m === 'launch' ? 62 : 48, t, 1.5);
+    this.launchG = m === 'launch' ? 0.12 : 0; this.engG.gain.setTargetAtTime(Math.max(this.launchG, this.flHum * 0.075), t, 0.8); this.eng.frequency.setTargetAtTime(m === 'launch' ? 62 : 48 + this.flHum * 26, t, 1.5);
     this.humO.forEach((o, i) => o.detune.setTargetAtTime((i % 2 ? 4 : -3) + (m === 'launch' ? 120 : 0), t, 2));
     this.tone(this.out!, m === 'alarm' ? 660 : 990, 0, 0.12, 0.05, 'triangle'); this.tone(this.out!, m === 'alarm' ? 440 : 1320, 0.1, 0.14, 0.04, 'triangle');
   }
@@ -134,6 +138,37 @@ export class CockpitAudio {
     this.hissT -= dt; if (this.hissT <= 0) { this.hissT = 7 + Math.random() * 12; const n = this.near('hiss', 7); const e = n[Math.floor(Math.random() * n.length)]; if (e) this.pressure(e.p, 0.8); }
     if (this.mood !== 'alarm') return; this.alarmT -= dt;
     if (this.alarmT <= 0) { this.alarmT = 1.6; this.tone(this.out!, 880, 0, 0.22, 0.05, 'square'); this.tone(this.out!, 660, 0.26, 0.26, 0.04, 'square'); }
+  }
+  /** v5 flight: continuous engine/rush levels (hum 0..2, sp = speed 0..1, jump) — throttled to 10 Hz */
+  flight(dt: number, hum: number, sp: number, jump: boolean) {
+    const c = this.c; if (!c) return; this.flT -= dt; if (this.flT > 0) return; this.flT = 0.1; const t = c.currentTime; this.flHum = hum;
+    this.engG.gain.setTargetAtTime(Math.max(this.launchG, Math.min(0.16, hum * 0.075)), t, 0.3); this.eng.frequency.setTargetAtTime(48 + hum * 26, t, 0.6);
+    this.flG.gain.setTargetAtTime(Math.min(0.05, sp * 0.022 + (jump ? 0.03 : 0)), t, 0.4); this.flF.frequency.setTargetAtTime(220 + sp * 900 + (jump ? 1600 : 0), t, 0.5);
+    this.humO.forEach((o, i) => o.detune.setTargetAtTime((i % 2 ? 4 : -3) + hum * 60 + (this.mood === 'launch' ? 120 : 0), t, 0.8));
+  }
+  /** v5 flight one-shots (start-up sequence, jump, panel) */
+  fx(ev: string, p: P3 | null = null) {
+    if (!this.c) return; const o = this.out!; const d = p ? this.pan(p, 0.6, 8) : o; this.L('f_' + ev);
+    switch (ev) {
+      case 'b_power': this.thump(o, 55, 0, 0.25, 0.4); this.tone(o, 180, 0.05, 1.2, 0.02, 'sawtooth', 900); this.nz(o, 5000, 4, 0.05, 0.05, 0.05); break;
+      case 'b_mfd': [1320, 1568, 2093].forEach((f, i) => this.tone(o, f, i * 0.14, 0.09, 0.025, 'triangle')); break;
+      case 'b_pump': this.tone(o, 70, 0, 1.8, 0.05, 'square', 150); this.nz(o, 900, 2, 0, 1.8, 0.03, 'bandpass', 0.4); for (let i = 0; i < 8; i++) this.thump(o, 120, 0.2 + i * 0.2, 0.03, 0.08); break;
+      case 'b_ign': this.thump(o, 42, 0, 0.42, 0.9); this.nz(o, 320, 0.8, 0, 1.6, 0.22, 'lowpass', 0.005); this.tone(o, 30, 0, 1.4, 0.18, 'sine', 24); this.nz(o, 3000, 1, 0.02, 0.4, 0.05); break;
+      case 'b_spool': this.tone(o, 260, 0, 2.6, 0.018, 'sine', 1400); this.tone(o, 520, 0.2, 2.4, 0.008, 'sine', 2600); this.nz(o, 1500, 1.5, 0, 2.5, 0.025, 'bandpass', 1.2); break;
+      case 'b_ready': this.tone(o, 784, 0, 0.18, 0.03, 'triangle'); this.tone(o, 1175, 0.16, 0.3, 0.03, 'triangle'); break;
+      case 'spool': this.tone(o, 110, 0, 6.2, 0.04, 'sawtooth', 820); this.tone(o, 220, 0.3, 5.9, 0.018, 'sine', 1900); this.nz(o, 600, 1.2, 0, 6.0, 0.05, 'bandpass', 4.5); break;
+      case 'jump': this.thump(o, 34, 0, 0.5, 1.4); this.nz(o, 2200, 0.6, 0, 1.8, 0.16, 'lowpass', 0.004); this.tone(o, 1800, 0, 1.2, 0.02, 'sine', 120); break;
+      case 'exit': this.nz(o, 900, 0.7, 0, 1.6, 0.14, 'lowpass', 0.01); this.thump(o, 48, 0.05, 0.35, 0.8); this.tone(o, 90, 0, 1.8, 0.05, 'sine', 40); break;
+      case 'down': this.tone(o, 380, 0, 4.2, 0.03, 'sine', 50); this.tone(o, 95, 0, 4.4, 0.05, 'triangle', 30); this.thump(o, 60, 4.0, 0.12, 0.3); break;
+      case 'sw': this.nz(d, 3600, 6, 0, 0.018, 0.12); this.thump(d, 320, 0.004, 0.06, 0.04); break;
+      case 'guard': this.nz(d, 2200, 5, 0, 0.03, 0.06); this.thump(d, 200, 0.01, 0.05, 0.06); break;
+      case 'knob': this.nz(d, 2800, 9, 0, 0.02, 0.1); this.thump(d, 400, 0, 0.05, 0.03); break;
+      case 'lever': for (let i = 0; i < 3; i++) this.nz(d, 3000, 8, i * 0.035, 0.015, 0.07); this.thump(d, 160, 0, 0.05, 0.08); break;
+      case 'press': this.nz(d, 3000, 6, 0, 0.02, 0.1); this.thump(d, 250, 0.01, 0.07, 0.05); break;
+      case 'err': this.tone(o, 330, 0, 0.14, 0.04, 'square'); this.tone(o, 262, 0.17, 0.2, 0.04, 'square'); break;
+      case 'horn': for (const f of [98, 123.5, 146.8]) { this.tone(o, f, 0, 1.5, 0.05, 'sawtooth'); this.tone(o, f * 2, 0, 1.5, 0.012, 'square'); } this.nz(o, 400, 1, 0, 1.4, 0.03, 'lowpass', 0.05); break;
+      case 'pa': this.nz(o, 2500, 0.8, 0, 0.15, 0.03); this.tone(o, 784, 0.1, 0.5, 0.05, 'sine'); this.tone(o, 622.3, 0.55, 0.8, 0.05, 'sine'); break;
+    }
   }
   pause(on: boolean) { if (!this.c || !this.out) return; this.out.gain.setTargetAtTime(on ? 0.0001 : 0.8, this.c.currentTime, 0.2); }
   dispose() {

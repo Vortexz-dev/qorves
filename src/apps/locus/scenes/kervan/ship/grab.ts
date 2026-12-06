@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 export interface OccDef { cell: number; x0: number; y0: number; z0: number; zb: number; nx: number; ny: number; nb: number; bpc: number; file: string }
-export interface GProp { g: THREE.Group; meshes: THREE.Mesh[]; hx: number; hz: number; h: number; v: THREE.Vector3; spin: THREE.Vector3; awake: boolean; still: number; held: boolean; room: string; q0: THREE.Quaternion; item: string; id: string }
+export interface GProp { g: THREE.Group; meshes: THREE.Mesh[]; hx: number; hz: number; h: number; v: THREE.Vector3; spin: THREE.Vector3; awake: boolean; still: number; held: boolean; room: string; q0: THREE.Quaternion; item: string; id: string; key?: string; mine?: boolean; rt?: { p: THREE.Vector3; q: THREE.Quaternion } | null; lockT?: number; sendT?: number }
 const G = -9.8;
 export class Grabber {
   props: GProp[] = []; held: GProp | null = null; private occ: Uint8Array | null = null; private o: OccDef | null = null; private ray = new THREE.Raycaster();
@@ -48,13 +48,15 @@ export class Grabber {
   }
   pick(cam: THREE.Camera, maxD = 2.3) {
     this.ray.setFromCamera(new THREE.Vector2(0, 0), cam); this.ray.far = maxD;
-    const ms = this.props.flatMap((p) => (p.g.visible ? p.meshes : [])); const hit = this.ray.intersectObjects(ms, false)[0];
+    const now = performance.now(); const ms = this.props.flatMap((p) => (p.g.visible && !(p.lockT && now - p.lockT < 2500) ? p.meshes : []));   /* v5: not while another player holds it */ const hit = this.ray.intersectObjects(ms, false)[0];
     if (!hit) return null; const p = this.props.find((q) => q.meshes.includes(hit.object as THREE.Mesh)) ?? null;
     if (p) { p.held = true; p.awake = true; this.held = p; this.holdDist = Math.max(0.7, Math.min(1.3, hit.distance)); this.yawOff = 0; }
     return p;
   }
   release(throwV = 1) { const p = this.held; if (!p) return; p.held = false; p.v.multiplyScalar(throwV); p.spin.set((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4).multiplyScalar(Math.min(1, p.v.length() / 3)); this.held = null; }
   update(dt: number, cam: THREE.Camera) {
+    // v5 MP: props moved by other players glide to the received pose
+    for (const p of this.props) if (p.rt && !p.held) { const k = Math.min(1, dt * 14); p.g.position.lerp(p.rt.p, k); p.g.quaternion.slerp(p.rt.q, k); if (p.g.position.distanceToSquared(p.rt.p) < 1e-6) p.rt = null; }
     const n = Math.max(1, Math.ceil(dt / 0.012)); const h = dt / n;
     for (let s = 0; s < n; s++) for (const p of this.props) if (p.awake) this.stepOne(p, h, cam);
     // prop-prop: horizontal separation + stacking

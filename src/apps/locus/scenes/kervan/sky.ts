@@ -111,7 +111,7 @@ export function rockMaterial(base: THREE.MeshStandardMaterial, sunU: { value: TH
   return m;
 }
 
-export interface RockField { group: THREE.Group; update(dt: number): void; dispose(): void }
+export interface RockField { group: THREE.Group; update(dt: number, dz?: number): void; dispose(): void }
 export function makeRocks(geos: THREE.BufferGeometry[], mat: THREE.Material, seed = 7): RockField {
   let s = seed; const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
   const group = new THREE.Group(); const meshes: THREE.InstancedMesh[] = []; const data: { p: THREE.Vector3; q: THREE.Quaternion; ax: THREE.Vector3; w: number; sc: number }[][] = [];
@@ -133,10 +133,12 @@ export function makeRocks(geos: THREE.BufferGeometry[], mat: THREE.Material, see
     }
     meshes.push(im); data.push(arr); group.add(im);
   });
-  const m4 = new THREE.Matrix4(), dq = new THREE.Quaternion(), S = new THREE.Vector3();
-  const update = (dt: number) => {
+  const m4 = new THREE.Matrix4(), dq = new THREE.Quaternion(), S = new THREE.Vector3(), P = new THREE.Vector3(); let travel = 0;
+  // v5 flight: dz = metres flown this frame; rocks drift aft (+z) and wrap from behind to far ahead
+  const update = (dt: number, dz = 0) => {
+    travel += dz;
     meshes.forEach((im, gi) => {
-      data[gi].forEach((d, i) => { dq.setFromAxisAngle(d.ax, d.w * dt); d.q.premultiply(dq); S.setScalar(d.sc); m4.compose(d.p, d.q, S); im.setMatrixAt(i, m4); });
+      data[gi].forEach((d, i) => { dq.setFromAxisAngle(d.ax, d.w * dt); d.q.premultiply(dq); S.setScalar(d.sc); P.copy(d.p); if (travel) { P.z = ((((d.p.z + travel + 1150) % 1500) + 1500) % 1500) - 1150; const ry = P.y - 3, r = Math.hypot(P.x, ry), mn = 22 + d.sc * 1.3; if (r < mn) { const k = mn / Math.max(r, 0.01); P.x = P.x * k + (r < 0.01 ? mn : 0); P.y = 3 + ry * k; } } m4.compose(P, d.q, S); im.setMatrixAt(i, m4); });
       im.instanceMatrix.needsUpdate = true;
     });
   };

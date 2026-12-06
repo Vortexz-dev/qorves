@@ -24,27 +24,34 @@ import { Steam, Dust, makeFlow, makeHolo } from './fx';
 import { Grabber, type OccDef } from './grab';
 import { ShipNet } from './mp';
 import { ArmMFDs } from './arms';
+import { FlightSys, derive, running, SW, LOCS, ANNOUNCE, initState, type ShipState, type Phase } from './flight';
+import { CockpitPanel, type CtlId } from './controls';
+const CABIN = ['living', 'hygc', 'sleep', 'wc', 'suit', 'vest', 'corr', 'hold', 'core', 'engine'];
+const ALLROOMS = ['cockpit', ...CABIN];
+/** v5 locations after hyper jumps: sky rotation, planet placement, asteroid belt */
+const LOCV = [{ sky: [0, 0, 0], planet: 1, rocks: true, gain: 1 }, { sky: [1.1, 2.0, 0.3], planet: 0, rocks: false, gain: 0.9 }, { sky: [2.4, 0.7, 1.2], planet: 2, rocks: false, gain: 1.25 }];
 const NPOOL = 14, NSHADOW = 3, LK = 0.55;
 const ROOM_GAIN: Record<string, number> = { cockpit: 3.2, core: 2.2, engine: 2.6, vest: 1.3, sleep: 2.4 };
 import { SMOODS, type SMood } from './moods';
 import { b2t, type Manifest, type DoorDef, type InteractDef, type V3, type Grp } from './types';
 
 export type Quality = 'high' | 'low';
-export interface Hooks { progress(p: number, label: string): void; ready(): void; stats(fps: number, calls: number, tris: number): void; lock(on: boolean): void; prompt(p: Prompt): void; room(name: string): void; error(msg: string): void; deck(label: string): void }
+export interface FlightInfo { ph: Phase; th: number; loc: string; pilot: boolean; armed: boolean; speed: number; power: boolean; ready: boolean }
+export interface Hooks { flight?(f: FlightInfo): void; mood?(m: SMood): void; progress(p: number, label: string): void; ready(): void; stats(fps: number, calls: number, tris: number): void; lock(on: boolean): void; prompt(p: Prompt): void; room(name: string): void; error(msg: string): void; deck(label: string): void }
 export interface Prompt { key: string; text: string }
 const BASE = import.meta.env.BASE_URL + 'locus/';
 const DIR = 'kervan2/';
 const Grade = {
-  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uVig: { value: 0.34 }, uGrain: { value: 0.0 }, uCA: { value: 0.0003 } },
+  uniforms: { tDiffuse: { value: null }, uFlash: { value: 0 }, uTime: { value: 0 }, uVig: { value: 0.34 }, uGrain: { value: 0.0 }, uCA: { value: 0.0003 } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float uTime; uniform float uVig; uniform float uGrain; uniform float uCA; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uFlash; uniform float uTime; uniform float uVig; uniform float uGrain; uniform float uCA; varying vec2 vUv;
   float h(vec2 p){ vec2 q = p + floor(uTime * 24.0) * vec2(5.588, 3.111); return fract(52.9829189 * fract(dot(q, vec2(0.06711056, 0.00583715)))); }
   void main(){ vec2 d = vUv - 0.5; float r2 = dot(d, d); vec2 o = d * uCA * (1.0 + r2 * 4.0);
     vec3 c = vec3(texture2D(tDiffuse, vUv + o).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - o).b);
     c *= 1.0 - uVig * smoothstep(0.1, 0.75, r2 * 2.2);
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722)); c = mix(vec3(l), c, 1.07);
     c += vec3(-0.004, 0.002, 0.009) * (1.0 - smoothstep(0.0, 0.3, l)); c *= mix(vec3(1.0), vec3(1.035, 1.0, 0.955), smoothstep(0.35, 1.0, l));
-    c += (h(gl_FragCoord.xy) - 0.5) * uGrain; gl_FragColor = vec4(c, 1.0); }`,
+    c = mix(c, vec3(0.92, 0.96, 1.0) * 1.2, uFlash); c += (h(gl_FragCoord.xy) - 0.5) * uGrain; gl_FragColor = vec4(c, 1.0); }`,
 };
 const GI = { R: 0, G: 1, B: 2, A: 3 } as const;
 interface Room { id: string; u: RoomU; objs: THREE.Object3D[]; em: { m: THREE.MeshBasicMaterial; grp: Grp; col: THREE.Color; name: string }[]; mats: THREE.MeshStandardMaterial[]; env: THREE.Texture | null; loaded: boolean; flick: number; flickOn: boolean; vis: boolean; glass: boolean }
@@ -74,8 +81,13 @@ export class ShipScene {
   private shadowN = 0; private lowerP: Promise<void> | null = null; private camBase = new THREE.Vector3();
 
   private net: ShipNet | null = null; private netUser: { uid: string; name: string } | null = null;
-  constructor(private host: HTMLElement, private hooks: Hooks, opts: { quality: 'auto' | Quality; data: ShipData; net?: { uid: string; name: string } | null }) {
-    this.netUser = opts.net ?? null;
+  // v5 flight + cockpit controls + shared props
+  private flight!: FlightSys; private panel!: CockpitPanel; private aim: ReturnType<CockpitPanel['pick']> = null; private preAlarm: SMood = 'park'; private glassVis = false; private locNow = -1;
+  private thSendT = 0; private thDirty = false; private flT = 0; private seqT: number[] = []; private propPend = new Map<string, Record<string, unknown>>(); private propKeys = new Set<string>(); private lookA = { r: 'insan', c: -1 };
+  private now() { return this.net?.now() ?? Date.now(); }
+  private get pilot() { return this.seat?.label === 'PİLOT KOLTUĞU'; }
+  constructor(private host: HTMLElement, private hooks: Hooks, opts: { quality: 'auto' | Quality; data: ShipData; net?: { uid: string; name: string } | null; look?: { r: string; c: number } }) {
+    this.netUser = opts.net ?? null; if (opts.look) this.lookA = { ...opts.look };
     this.auto = opts.quality === 'auto'; this.quality = opts.quality === 'low' ? 'low' : 'high'; this.data = opts.data;
     const r = (this.r = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance', stencil: false }));
     r.outputColorSpace = THREE.SRGBColorSpace; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1; r.info.autoReset = false; r.setClearColor('#000000'); r.shadowMap.enabled = true; r.shadowMap.autoUpdate = false; /* v4.1: shadow maps re-rendered every 3rd frame (was every frame: 3 shadow passes = most of the 5M tris) */ r.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -135,13 +147,17 @@ export class ShipScene {
     const s = this.man.spawn; const sp = this.nav.nearest(s.p[0], s.p[1], s.p[2]) ?? s.p; this.P = [sp[0], sp[1], sp[2]]; this.eyeZ = this.P[2] + this.eyeH; this.yaw = s.yaw;
     this.arms = new ArmMFDs(this.scene); this.arms.onMove = (o) => this.audio.arms(o);
     for (const it of this.man.interact) if (it.kind === 'seat' && it.room === 'cockpit' && it.eye && Math.abs(it.p[0]) > 1 && it.p[1] > 13.5) this.arms.addSeat(it.label, this.seatEye(it));
+    { const pe = this.man.interact.find((i) => i.label === 'PİLOT KOLTUĞU'); const eb: V3 = pe ? this.seatEye(pe) : [-1.25, 13.97, 4.72];
+      this.flight = new FlightSys(this.scene, b2t([0, 8, 3]), b2t([eb[0], 14.86, eb[2] - 0.1]), b2t(eb)); this.flight.onStep = (ev) => this.flightStep(ev);
+      this.panel = new CockpitPanel(); this.scene.add(this.panel.group); this.rooms.get('cockpit')?.objs.push(this.panel.group); }
     this.updateRoom(true); this.applyMood(true);
     this.buildPost(); this.resize();
     P(0.9, 'YANSIMA HARİTALARI'); this.captureEnvs(['U', 'X']);
+    { const env = this.rooms.get('cockpit')?.env ?? null; this.panel.group.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (m && 'envMap' in m && (m as THREE.MeshStandardMaterial).isMeshStandardMaterial) { m.envMap = env; m.envMapIntensity = 0.7; m.needsUpdate = true; } }); }
     P(0.97, 'GÖLGELENDİRİCİLER'); await this.r.compileAsync(this.scene, this.cam).catch(() => {});
     if (this.dead) return;
     this.screens.drawAll(this.dataNow());
-    if (this.netUser) { this.net = new ShipNet(this.scene); this.net.start(this.netUser.uid, this.netUser.name); }  // M5 multiplayer (RTDB)
+    if (this.netUser) { this.net = new ShipNet(this.scene); this.net.onShip = (v) => this.recvShip(v); this.net.onProp = (id, v) => this.propPend.set(id, v); this.net.start(this.netUser.uid, this.netUser.name); if (this.lookA.c >= 0) this.net.setLook(this.lookA.r, this.lookA.c); else this.net.race = this.lookA.r; }  // M5 multiplayer (RTDB) + v5 shared ship/props/look
     this.loop(); this.hooks.ready();
     // lower deck in the background
     if (this.man.decks.L) this.lowerP = this.loadDeck('L', () => {}).then(() => { if (this.dead) return; this.addFx('L'); this.initEmitters(); this.captureEnvs(['L']); this.updateRoom(true); this.hooks.deck('ALT GÜVERTE HAZIR'); }).catch((e) => console.warn('lower deck', e));
@@ -319,7 +335,7 @@ export class ShipScene {
     if (glass) vis.add('ext');
     this.vis = vis; this.rooms.forEach((r) => this.showRoom(r, vis.has(r.id)));
     for (const o of this.fxObjs) o.visible = vis.has(String(o.userData.room));
-    this.sky.visible = glass || this.magenta; this.planet.visible = glass && !this.magenta; if (this.rocks) this.rocks.group.visible = glass;
+    this.glassVis = glass; this.sky.visible = glass || this.magenta; this.planet.visible = glass && !this.magenta; if (this.rocks) this.rocks.group.visible = glass;
     this.audio.setRoom(this.man.rooms[id]?.audio ?? ''); this.hooks.room(this.man.rooms[id]?.name ?? '');
   }
 
@@ -329,7 +345,7 @@ export class ShipScene {
     const d = SMOODS[this.moodId]; const k = snap ? 1 : 1 - Math.exp(-dt * 2.2); const c = this.cur; const t = this.t;
     let g = d.G; if (this.moodId === 'alarm') g *= 0.35 + 0.65 * Math.max(0, Math.sin(t * 3.4));
     c.R += (d.R - c.R) * k; c.G += (g - c.G) * (this.moodId === 'alarm' ? 1 : k); c.B += (d.B - c.B) * k; c.A += (d.A - c.A) * k; c.exp += (d.exp - c.exp) * k;
-    c.lamp.lerp(new THREE.Color(d.lamp), k); c.strip.lerp(new THREE.Color(d.strip), k); c.neon.lerp(new THREE.Color(d.neon), k);
+    c.lamp.lerp(this.col(d.lamp), k); c.strip.lerp(this.col(d.strip), k); c.neon.lerp(this.col(d.neon), k);
     const PI = Math.PI;
     for (const r of this.rooms.values()) {
       if (!r.vis && !snap) continue;
@@ -345,7 +361,7 @@ export class ShipScene {
         e.m.color.copy(e.col); if (tint) e.m.color.multiply(tint); e.m.color.multiplyScalar(0.15 + lv * (e.grp === 'R' ? 1.0 : e.grp === 'G' ? 0.7 : 1.5));
       }
     }
-    this.r.toneMappingExposure = c.exp; this.screens.setLevel(Math.min(1.2, 0.55 + c.B * 0.6));
+    this.r.toneMappingExposure = c.exp; this.screens.setLevel(Math.min(1.2, 0.55 + c.B * 0.6) * (this.flight?.out.scr ?? 1));
     for (const f of this.flows) f.uniforms.uLvl.value = 0.5 + c.A * 0.5;
   }
 
@@ -365,7 +381,7 @@ export class ShipScene {
     const t = e.target as HTMLElement; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
     if (e.type === 'keyup') { this.keys.delete(e.code); return; }
     this.keys.add(e.code); this.audio.resume();
-    if (!e.repeat) { if (e.code === 'KeyF' || e.code === 'KeyE') this.use(); if (e.code === 'KeyB') this.toggleShutters(); }
+    if (!e.repeat) { if (e.code === 'KeyF' || e.code === 'KeyE') this.use(); if (e.code === 'KeyB') this.toggleShutters(); if (e.code === 'KeyG' && this.pilot) this.autoStart(); if (e.code === 'KeyJ' && this.pilot) this.autoJump(); }
     if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
   };
   private onMove = (e: PointerEvent) => {
@@ -378,13 +394,14 @@ export class ShipScene {
     this.yaw -= dx * s; this.pitch = Math.max(-1.4, Math.min(1.35, this.pitch - dy * s));
     if (this.seat) { const y0 = Number(this.seat.yaw ?? 0); const lim = this.seat.kind === 'bunk' ? 1.2 : 1.9; this.yaw = y0 + Math.max(-lim, Math.min(lim, this.yaw - y0)); }
   }
-  private onDown = (e: PointerEvent) => { this.audio.resume(); if (e.button === 0 && this.locked && !this.seat) { if (this.grab.pick(this.cam)) this.audio.grab(true); return; } if (e.button !== 0 || this.locked) return; this.drag = { x: e.clientX, y: e.clientY }; this.downAt = { x: e.clientX, y: e.clientY, t: performance.now() }; };
+  private onDown = (e: PointerEvent) => { this.audio.resume(); if (e.button === 0 && this.locked && this.aim) { this.ctlUse(this.aim.id); return; } if (e.button === 0 && this.locked && !this.seat) { if (this.grab.pick(this.cam)) this.audio.grab(true); return; } if (e.button !== 0 || this.locked) return; this.drag = { x: e.clientX, y: e.clientY }; this.downAt = { x: e.clientX, y: e.clientY, t: performance.now() }; };
   private onUp = (e: PointerEvent) => { if (e.button === 0 && this.grab.held) { this.grab.release(1); this.audio.grab(false); } const d = this.downAt; this.drag = null; this.downAt = null; if (!d || this.locked) return; if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 5 && performance.now() - d.t < 350) this.requestLock(); };
   requestLock() { if (!this.lockOK) return; const el = this.r.domElement as unknown as { requestPointerLock(o?: unknown): Promise<void> | void }; try { const p = el.requestPointerLock({ unadjustedMovement: true }); if (p && 'catch' in p) p.catch(() => { try { const q = el.requestPointerLock(); if (q && 'catch' in q) q.catch(() => (this.lockOK = false)); } catch { this.lockOK = false; } }); } catch { this.lockOK = false; } }
   unlock() { if (document.pointerLockElement) document.exitPointerLock(); }
 
   /** F / E: sit, lie, stand up, or trigger the nearest interactable */
   use() {
+    if (this.aim) { this.ctlUse(this.aim.id); this.setPrompt(); return; }
     if (this.seat) { const st = this.seat.stand as V3 | undefined; this.seatFrom.copy(this.camBase); if (st) { const f = this.nav.nearest(st[0], st[1], st[2] + 0.05) ?? [st[0], st[1], st[2]]; /* v4.1: stand z = room floor (upper bunks used to snap onto the lower mattress / ceiling) */ this.P = [f[0], f[1], f[2]]; } this.seat = null; this.seatT = 0; this.audio.seat(false); this.arms?.set(null); this.setPrompt(); return; }
     const n = this.near; if (!n) return;
     if (n.kind === 'seat' || n.kind === 'bunk') { this.seatFrom.copy(this.camBase); this.seat = n; this.seatT = 0; this.yaw = Number(n.yaw ?? 0); this.pitch = n.kind === 'bunk' ? 0.5 : -0.1; this.audio.seat(true); this.arms?.set(n.label); if (this.arms?.rigs.some((r) => r.seat === n.label)) for (const a of this.acts) if (a.id === 'ovh_drop') a.target = 0; /* v4.1: drop MFDs fold up while the arm MFDs are out (they share the overhead space) */ if (this.grab.held) this.grab.release(0.2); }
@@ -396,13 +413,14 @@ export class ShipScene {
     else if (n.kind === 'shutter') this.toggleShutters();
     this.setPrompt();
   }
-  toggleShutters() { this.shutterT = this.shutterT > 0.5 ? 0 : 1; for (const a of this.acts) if (a.kind === 'shutter') a.target = this.shutterT; this.audio.button(null, true); this.audio.shutter(this.shutterT < 0.5); }
+  toggleShutters() { this.shipAct({ sw: this.flight.st.sw ^ SW.SHUT }); this.audio.button(null, true); }
+  private setShutters(v: number) { if (v === this.shutterT) return; this.shutterT = v; for (const a of this.acts) if (a.kind === 'shutter') a.target = this.shutterT; this.audio.shutter(this.shutterT < 0.5); }
   /** v4 fun interactables: coffee, flush, shower, radio, light switch */
   private fun(n: InteractDef) {
     const v = b2t(n.p); const p: [number, number, number] = [v.x, v.y, v.z]; const fx = String(n.fx ?? ''); const key = fx + JSON.stringify(n.p);
     if (fx === 'coffee') this.audio.coffee(p);
     else if (fx === 'flush') this.audio.flush(p);
-    else if (fx === 'light') { const r = this.room; const off = !this.lightOff.has(r); if (off) this.lightOff.add(r); else this.lightOff.delete(r); this.audio.light(!off, p); }
+    else if (fx === 'light') { const r = String(n.lroom ?? this.room); const off = !this.lightOff.has(r); if (off) this.lightOff.add(r); else this.lightOff.delete(r); this.audio.light(!off, p); }
     else if (fx === 'radio' || fx === 'shower') { const on = !this.funOn.has(key); if (on) this.funOn.add(key); else this.funOn.delete(key); const hp = n.head ? b2t(n.head as V3) : v; this.audio.loop(key, on, [hp.x, hp.y, hp.z], fx);
       if (fx === 'shower') this.showerOn = on ? hp : null; }
   }
@@ -410,8 +428,9 @@ export class ShipScene {
   private seatEye(it: InteractDef): V3 { const ey = it.eye as V3 | undefined; const sp = it.p; return ey ? [ey[0], ey[1], ey[2]] : [sp[0], sp[1], sp[2] + 0.62]; }
   private setPrompt() {
     let p = '';
-    if (this.seat) p = this.seat.kind === 'bunk' ? 'F · KALK' : 'F · KALK';
-    else if (this.near) { const n = this.near; const on = (n.kind === 'act' && this.acts.some((a) => a.id === n.target && a.target > 0.5)) || (n.kind === 'door' && (this.doors.get(String(n.target))?.target ?? 0) > 0.5) || (n.kind === 'fun' && (this.funOn.has(String(n.fx) + JSON.stringify(n.p)) || (n.fx === 'light' && this.lightOff.has(this.room)))); p = `F · ${on && n.label_on ? String(n.label_on) : n.label}`; }
+    if (this.aim) p = `F · ${this.aim.label(this.flight.st)}`;
+    else if (this.seat) p = this.seat.kind === 'bunk' ? 'F · KALK' : 'F · KALK';
+    else if (this.near) { const n = this.near; const on = (n.kind === 'act' && this.acts.some((a) => a.id === n.target && a.target > 0.5)) || (n.kind === 'door' && (this.doors.get(String(n.target))?.target ?? 0) > 0.5) || (n.kind === 'fun' && (this.funOn.has(String(n.fx) + JSON.stringify(n.p)) || (n.fx === 'light' && this.lightOff.has(String(n.lroom ?? this.room))))); p = `F · ${on && n.label_on ? String(n.label_on) : n.label}`; }
     if (p !== this.prompt) { this.prompt = p; this.hooks.prompt({ key: p ? 'F' : '', text: p.slice(4) }); }
   }
 
@@ -452,17 +471,21 @@ export class ShipScene {
     const bobY = Math.sin(this.stepPh * 2) * 0.016 * this.bob, bobX = Math.cos(this.stepPh) * 0.011 * this.bob;
     this.cam.position.copy(this.camBase); this.cam.position.y += bobY; this.cam.position.x += bobX * Math.cos(this.yaw); this.cam.position.z -= bobX * Math.sin(this.yaw);
     if (this.moodId === 'launch') this.shake = Math.min(1, this.shake + dt * 0.3); else this.shake = Math.max(0, this.shake - dt);
-    const sh = this.shake * 0.0022; this.cam.rotation.set(this.pitch + (Math.random() - 0.5) * sh, this.yaw + (Math.random() - 0.5) * sh, 0);
+    { const fo = this.flight.out; const [sy, sp, sr] = this.flight.shakeRot(fo.shake + this.shake * 0.6); this.cam.rotation.set(this.pitch + sp, this.yaw + sy, sr); }
+    // v5: aimed cockpit control (crosshair), pilot throttle on W/S
+    this.aim = this.room === 'cockpit' && this.seatT >= 1 ? this.panel.pick(this.cam) : null;
+    if (this.pilot) { const d = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0); if (d && running(this.flight.ph)) { const th = Math.max(0, Math.min(1, this.flight.st.th + d * dt * 0.4)); if (th !== this.flight.st.th) { this.flight.st.th = th; this.thDirty = true; } } }
+    if (this.thDirty && performance.now() - this.thSendT > 250) { this.thDirty = false; this.thSendT = performance.now(); this.net?.pushShip(this.flight.st as unknown as Record<string, unknown>); }
     // right-mouse zoom
     this.zoom += ((this.zoomOn ? 1 : 0) - this.zoom) * Math.min(1, dt * 9);
-    const fov = this.fov - 22 * this.zoom; if (Math.abs(this.cam.fov - fov) > 0.01) { this.cam.fov = fov; this.cam.updateProjectionMatrix(); }
+    const fov = this.fov - 22 * this.zoom + this.flight.out.fov; if (Math.abs(this.cam.fov - fov) > 0.01) { this.cam.fov = fov; this.cam.updateProjectionMatrix(); }
     this.updateRoom();
   }
   private doorsStep(dt: number) {
     for (const d of this.doors.values()) {
       const p = d.def.p; const dz = this.P[2] - (p[2] - 1.0);
       const near = Math.hypot(this.P[0] - p[0], this.P[1] - p[1]) < 1.75 && Math.abs(dz) < 1.2;
-      const tgt = d.def.locked ? 0 : (d.def.auto ? (near ? 1 : 0) : d.target);
+      const tgt = d.def.locked ? 0 : (this.flight.st.sw & SW.DOORS) ? 1 : (d.def.auto ? (near ? 1 : 0) : d.target);
       if (tgt !== d.target || (tgt === 1 && d.open === 0) ) { if (tgt !== d.target) this.audio.doorAt([d.c.x, d.c.y, d.c.z], tgt === 1, d.def.heavy); d.target = tgt; }
       const sp = d.def.heavy ? 0.9 : 1.7; const prev = d.open;
       d.open = tgt > d.open ? Math.min(1, d.open + dt * sp) : Math.max(0, d.open - dt * sp * 0.8);
@@ -519,17 +542,19 @@ export class ShipScene {
     const c = this.cur;
     this.pool.forEach((pl, i) => {
       const l = this.poolL[i]; if (!l) { pl.intensity = 0; return; }
-      const f = fl?.get(l.room) ?? 1; const off = this.lightOff.has(l.room) && (l.grp === 'R' || l.grp === 'G') ? 0.05 : 1;
+      const f = fl?.get(l.room) ?? 1; const pw = (this.flight.st.sw & SW.POWER) !== 0; const off = (this.lightOff.has(l.room) || !pw) && (l.grp === 'R' || l.grp === 'G') ? 0.05 : l.grp === 'R' || l.grp === 'G' ? this.flight.out.flick : 1;
       const lv = l.grp === 'R' ? c.R : l.grp === 'G' ? c.G : l.grp === 'B' ? c.B : c.A * f;
       pl.color.setRGB(l.color[0], l.color[1], l.color[2]); if (l.grp === 'R') pl.color.multiply(c.lamp); else if (l.grp === 'G') pl.color.multiply(c.strip);
       const gain = (ROOM_GAIN[l.room] ?? 1) * (l.grp === 'R' ? 1 : l.grp === 'G' ? 0.35 : 0.8);
       pl.intensity = off * Math.min(l.grp === 'R' ? 22 : 5, l.energy * LK * gain) * lv * (1 - 0.6 * (this.shutR.get(l.room) ?? 0) * (l.grp === 'A' ? 1 : 0));
     });
-    this.hemi.intensity = 0.08 + 0.12 * c.R;
+    this.hemi.intensity = 0.08 + 0.12 * c.R + (this.flight.ph === 'jump' ? 0.35 : 0); this.hemi.color.setHex(this.flight.ph === 'jump' ? 0x8fb4ff : 0xb8c4d0);
   }
+  private flMap = new Map<string, number>();
+  private colC = new Map<string, THREE.Color>(); private col(h: string) { let c = this.colC.get(h); if (!c) { c = new THREE.Color(h); this.colC.set(h, c); } return c; }
   private lightsStep(dt: number) {
     this.lightT -= dt; if (this.lightT <= 0) { this.lightT = 0.35; this.assignLights(this.room, this.cam.position, this.vis); }
-    const fl = new Map<string, number>(); for (const r of this.rooms.values()) if (r.flickOn) fl.set(r.id, r.flick); this.lightLevels(fl);
+    const fl = this.flMap; fl.clear(); for (const r of this.rooms.values()) if (r.flickOn) fl.set(r.id, r.flick); this.lightLevels(fl);
     const d = new THREE.Vector3(); this.cam.getWorldDirection(d); this.audio.listener(this.cam.position.x, this.cam.position.y, this.cam.position.z, d.x, d.y, d.z);
   }
   private animate(dt: number) {
@@ -538,7 +563,7 @@ export class ShipScene {
     for (const f of this.flows) f.uniforms.uT.value = t * (this.moodId === 'launch' ? 2 : 1);
     for (const h of this.holos) { const s = h.userData.spin as THREE.Object3D; s.rotation.y = t * 0.4; s.position.y = Math.sin(t * 1.3) * 0.01; }
     for (const b of this.blinks) { const on = Math.sin(t * 3 * b.rate + b.ph) > 0.2 ? 2.2 : 0.15; b.m.color.copy(b.col).multiplyScalar(this.moodId === 'alarm' ? (Math.sin(t * 6) > 0 ? 2.6 : 0.1) : on); }
-    this.rocks?.update(dt); this.sunV.value.copy(this.sunW).transformDirection(this.cam.matrixWorldInverse);
+    this.rocks?.update(dt, this.flight.speed * dt); this.sunV.value.copy(this.sunW).transformDirection(this.cam.matrixWorldInverse);
     this.data.t = t; this.screens.tick(this.data, this.vis, 2);
     this.audio.tick(dt);
   }
@@ -547,12 +572,13 @@ export class ShipScene {
   private loop = () => {
     if (this.dead) return; this.raf = requestAnimationFrame(this.loop); if (this.paused) return;
     const dt = Math.min(0.1, this.clock.getDelta()); this.t += dt;
+    this.flightFrame(dt);
     this.doorsStep(dt); this.actsStep(dt); this.step(dt); this.cam.updateMatrixWorld(); this.grab.update(dt, this.cam); this.arms?.update(dt, this.data, this.room === 'cockpit'); this.animate(dt); this.applyMood(false, dt); this.lightsStep(dt);
     this.grade.uniforms.uTime.value = this.t;
     if (this.net) {
       const sk = this.seat ? (this.seat.kind === 'bunk' ? 'bunk' : 'seat') : '';
       const px = this.seat ? this.camBase.x : this.P[0], py = this.seat ? -this.camBase.z : this.P[1], pz = this.seat ? this.camBase.y - 1.2 : this.P[2];
-      this.net.publish({ x: px, y: py, z: pz, yaw: this.yaw, s: sk, room: this.room }, performance.now()); this.net.update(this.vis);
+      this.net.publish({ x: px, y: py, z: pz, yaw: this.yaw, s: sk, room: this.room }, performance.now()); this.net.update(this.vis); this.netProps();
     }
     this.shadowN = (this.shadowN + 1) % 3; if (this.shadowN === 0) this.r.shadowMap.needsUpdate = true;
     this.r.info.reset(); this.composer.render();
@@ -575,8 +601,122 @@ export class ShipScene {
   qcPose(x: number, y: number, z: number, yaw: number, pitch: number) { this.seat = null; this.seatT = 1; this.P = [x, y, z]; this.eyeZ = z + this.eyeH; this.yaw = yaw; this.pitch = pitch; this.updateRoom(true); }
   qcCam(x: number, y: number, z: number, yaw: number, pitch: number, fov = 72) { this.qcPose(x, y, z - this.eyeH, yaw, pitch); this.fov = fov; }
   qcKey(code: string, down: boolean) { if (down) this.keys.add(code); else this.keys.delete(code); }
-  get qcState() { return { mp: this.net?.debug ?? null, P: [...this.P], room: this.room, vis: [...this.vis], seat: this.seat?.label ?? '', near: this.near?.label ?? '', doors: Object.fromEntries([...this.doors].map(([k, d]) => [k, Math.round(d.open * 100) / 100])), calls: this.r.info.render.calls, tris: this.r.info.render.triangles, lower: !!this.rooms.get('vest')?.loaded, zoom: this.zoom, audio: this.audio.state, alog: this.audio.log.slice(-12).map((x) => x.ev), arms: this.arms?.state, props: this.grab.props.length, held: this.grab.held?.id ?? '', lightOff: [...this.lightOff] }; }
+  get qcState() { return { mp: this.net?.debug ?? null, P: [...this.P], room: this.room, vis: [...this.vis], seat: this.seat?.label ?? '', near: this.near?.label ?? '', doors: Object.fromEntries([...this.doors].map(([k, d]) => [k, Math.round(d.open * 100) / 100])), calls: this.r.info.render.calls, tris: this.r.info.render.triangles, lower: !!this.rooms.get('vest')?.loaded, zoom: this.zoom, audio: this.audio.state, alog: this.audio.log.slice(-12).map((x) => x.ev), arms: this.arms?.state, props: this.grab.props.length, held: this.grab.held?.id ?? '', lightOff: [...this.lightOff], flight: { ph: this.flight?.ph, el: Math.round((this.flight?.el ?? 0) * 10) / 10, th: this.flight?.st.th, loc: this.flight?.loc, sw: this.flight?.st.sw, pd: this.flight?.st.pd, speed: Math.round(this.flight?.speed ?? 0), shake: Math.round((this.flight?.out.shake ?? 0) * 100) / 100 }, aim: this.aim?.id ?? '', prompt: this.prompt, shutter: this.shutterT, mood: this.moodId, propKeys: this.propKeys.size }; }
   get lowerReady() { return this.lowerP; }
+  /** QC: use a cockpit control directly / pilot keys */
+  qcCtl(id: CtlId) { this.ctlUse(id); }
+  qcSeat(label: string) { const it = this.man.interact.find((i) => i.label === label); if (it) { this.near = it; this.seat = null; this.use(); } }
+  qcAim(id: CtlId) { const c = this.panel.ctls.find((x) => x.id === id); if (!c) return null; const w = c.hit.getWorldPosition(new THREE.Vector3()); return [w.x, w.y, w.z]; }
+  setLook(r: string, c: number) { this.lookA = { r, c }; this.net?.setLook(r, c); }
+
+  // ------------------------------------------------------------------ v5 flight / controls / shared ship state
+  private flightFrame(dt: number) {
+    const fo = this.flight.update(dt, this.now(), this.glassVis && !this.magenta);
+    if (this.flight.loc !== this.locNow) this.applyLoc(this.flight.loc);
+    const L = LOCV[this.flight.loc] ?? LOCV[0]; const show = this.glassVis && !this.magenta && fo.skyGain > 0.3;
+    this.planet.visible = show && L.planet > 0; if (this.rocks) this.rocks.group.visible = show && L.rocks;
+    if (!this.magenta) { const sm = this.sky.material as THREE.ShaderMaterial; if (sm.uniforms?.uGain) sm.uniforms.uGain.value = Math.max(0.12, fo.skyGain) * L.gain; }
+    this.grade.uniforms.uFlash.value = fo.flash * 0.92; this.grade.uniforms.uCA.value = 0.0003 + fo.ca;
+    this.panel.update(dt, this.flight.st, this.t, running(this.flight.ph), this.flight.ph === 'boot');
+    this.audio.flight(dt, fo.hum, Math.min(1, this.flight.speed / 260), this.flight.ph === 'jump');
+    this.flT -= dt; if (this.flT <= 0) { this.flT = 0.2; const st = this.flight.st; this.hooks.flight?.({ ph: this.flight.ph, th: st.th, loc: LOCS[this.flight.loc] ?? '', pilot: this.pilot, armed: (st.sw & SW.ARM) !== 0, speed: Math.round(this.flight.speed), power: (st.sw & SW.POWER) !== 0, ready: (st.sw & (SW.POWER | SW.PUMP | SW.IGN)) === (SW.POWER | SW.PUMP | SW.IGN) }); }
+  }
+  private applyLoc(i: number) {
+    this.locNow = i; const L = LOCV[i] ?? LOCV[0];
+    this.sky.rotation.set(L.sky[0], L.sky[1], L.sky[2]);
+    if (L.planet === 1) { this.planet.position.copy(new THREE.Vector3(0.62, 0.02, -0.78).normalize().multiplyScalar(1500)); this.planet.scale.setScalar(1); this.planet.rotation.set(0.32, 0.4, -0.38); }
+    else if (L.planet === 2) { this.planet.position.copy(new THREE.Vector3(-0.7, 0.18, -0.69).normalize().multiplyScalar(1500)); this.planet.scale.setScalar(0.55); this.planet.rotation.set(-0.5, 1.4, 0.6); }
+  }
+  private flightStep(ev: string) {
+    const m: Record<string, string> = { b_power: 'b_power', b_mfd: 'b_mfd', b_pump: 'b_pump', b_ign: 'b_ign', b_spool: 'b_spool', b_ready: 'b_ready', spool: 'spool', jump: 'jump', exit: 'exit', down: 'down' };
+    if (m[ev]) this.audio.fx(m[ev]);
+    if (ev === 'b_ready') this.hooks.deck('MOTORLAR HAZIR · W/S İTKİ · J SIÇRAMA');
+    if (ev === 'exit') this.hooks.deck(`VARIŞ · ${LOCS[this.flight.loc] ?? ''}`);
+  }
+  /** apply a (full or partial) ship state and run the side effects of switch changes */
+  private applyShip(p: Partial<ShipState>) {
+    const prev = { ...this.flight.st }; this.flight.apply(p); const st = this.flight.st; const ch = prev.sw ^ st.sw;
+    if (ch & SW.CABIN_OFF) for (const r of CABIN) { if (st.sw & SW.CABIN_OFF) this.lightOff.add(r); else this.lightOff.delete(r); }
+    if (ch & SW.ALARM) { if (st.sw & SW.ALARM) { if (this.moodId !== 'alarm') this.preAlarm = this.moodId; this.setMood('alarm'); this.hooks.mood?.('alarm'); } else if (this.moodId === 'alarm') { this.setMood(this.preAlarm); this.hooks.mood?.(this.preAlarm); } }
+    if (ch & SW.SHUT) this.setShutters(st.sw & SW.SHUT ? 1 : 0);
+    const now = this.now();
+    if (st.at !== prev.at && now - st.at < 8000) { this.audio.fx('pa'); this.hooks.deck(`GEMİ ANONSU · ${ANNOUNCE[st.an] ?? ''}`); }
+    if (st.hn !== prev.hn && now - st.hn < 5000) this.audio.fx('horn');
+    this.setPrompt();
+  }
+  private recvShip(v: Record<string, unknown> | null) {
+    if (!v) return; const t = Number(v.t) || 0;
+    const n = (k: string, d: number) => (typeof v[k] === 'number' ? (v[k] as number) : d);
+    const ph = String(v.ph ?? 'off') as ShipState['ph'];
+    if (t && this.now() - t > 30 * 60e3) return;   // stale session: keep the parked default
+    this.applyShip({ ph, ts: n('ts', 0), th: n('th', 0), loc: n('loc', 0), pl: n('pl', 0), sw: n('sw', SW.POWER), pd: n('pd', 0), an: n('an', 0), at: n('at', 0), hn: n('hn', 0) });
+  }
+  private shipAct(p: Partial<ShipState>) { const s = { ...this.flight.st, ...p }; this.applyShip(s); this.net?.pushShip(s as unknown as Record<string, unknown>); }
+  private ctlUse(id: CtlId) {
+    const st = this.flight.st, now = this.now(), d = derive(st, now); const c = this.panel.ctls.find((x) => x.id === id); if (!c) return;
+    const w = c.hit.getWorldPosition(new THREE.Vector3()); const wp: [number, number, number] = [w.x, w.y, w.z]; this.panel.press(c);
+    const live = d.ph === 'boot' || running(d.ph);
+    const down = () => ({ ph: 'down' as const, ts: now, th: 0 });
+    const flip = (b: number, kill = false) => { const on = !(st.sw & b); this.audio.fx(c.kind === 'guard' ? 'guard' : 'sw', wp); if (c.kind === 'guard') setTimeout(() => this.audio.fx('sw', wp), 140); this.shipAct({ sw: st.sw ^ b, ...(kill && !on && live ? down() : {}) }); };
+    switch (id) {
+      case 'power': flip(SW.POWER, true); break;
+      case 'pump': flip(SW.PUMP, true); break;
+      case 'ign': flip(SW.IGN, true); break;
+      case 'cabin': flip(SW.CABIN_OFF); break;
+      case 'doors': flip(SW.DOORS); break;
+      case 'alarm': flip(SW.ALARM); break;
+      case 'shut': flip(SW.SHUT); break;
+      case 'start': this.audio.fx('press', wp);
+        if (live) this.shipAct(down());
+        else if ((st.sw & (SW.POWER | SW.PUMP | SW.IGN)) === (SW.POWER | SW.PUMP | SW.IGN)) this.shipAct({ ph: 'boot', ts: now, th: 0 });
+        else { this.audio.fx('err'); this.hooks.deck(!(st.sw & SW.POWER) ? 'ÖNCE ANA GÜÇ' : !(st.sw & SW.PUMP) ? 'ÖNCE SKARNİT POMPASI' : 'ÖNCE ÇEKİRDEK ATEŞLEME'); }
+        break;
+      case 'pd': this.audio.fx('knob', wp); this.shipAct({ pd: (st.pd + 1) % 3 }); break;
+      case 'arm':
+        if (!(st.sw & SW.ARM)) { this.audio.fx('guard', wp); this.shipAct({ sw: st.sw | SW.ARM }); }
+        else if (d.ph === 'idle') { this.audio.fx('sw', wp); this.shipAct({ ph: 'jmp', ts: now, pl: d.loc, loc: (d.loc + 1) % LOCS.length, sw: st.sw & ~SW.ARM }); }
+        else { this.audio.fx('err'); this.hooks.deck(d.ph === 'spool' || d.ph === 'jump' || d.ph === 'exit' ? 'SIÇRAMA SÜRÜYOR' : 'SIÇRAMA İÇİN MOTORLAR ÇALIŞMALI'); }
+        break;
+      case 'thr': if (running(d.ph)) { this.audio.fx('lever', wp); this.shipAct({ th: st.th >= 0.99 ? 0 : Math.min(1, Math.round(st.th * 4 + 1) / 4) }); } else { this.audio.fx('err'); this.hooks.deck('ÖNCE MOTORLARI ÇALIŞTIR'); } break;
+      case 'pa': this.audio.fx('press', wp); this.shipAct({ an: (st.an + 1) % ANNOUNCE.length, at: now }); break;
+      case 'horn': this.audio.fx('press', wp); this.shipAct({ hn: now }); break;
+    }
+    this.setPrompt();
+  }
+  /** G (pilot): full start-up checklist with the switches animating one by one, or shutdown */
+  private autoStart() {
+    this.seqT.forEach((t) => clearTimeout(t)); this.seqT = [];
+    const d = derive(this.flight.st, this.now());
+    if (d.ph === 'boot' || running(d.ph)) { this.ctlUse('start'); return; }
+    const steps: CtlId[] = []; const sw = this.flight.st.sw;
+    if (!(sw & SW.POWER)) steps.push('power'); if (!(sw & SW.PUMP)) steps.push('pump'); if (!(sw & SW.IGN)) steps.push('ign'); steps.push('start');
+    steps.forEach((id, i) => this.seqT.push(window.setTimeout(() => { if (!this.dead) this.ctlUse(id); }, 120 + i * 420)));
+  }
+  /** J (pilot): arm + jump */
+  private autoJump() {
+    const d = derive(this.flight.st, this.now()); if (d.ph !== 'idle') { this.audio.fx('err'); this.hooks.deck(running(d.ph) ? 'SIÇRAMA SÜRÜYOR' : 'ÖNCE MOTORLARI ÇALIŞTIR (G)'); return; }
+    if (!(this.flight.st.sw & SW.ARM)) { this.ctlUse('arm'); this.seqT.push(window.setTimeout(() => { if (!this.dead) this.ctlUse('arm'); }, 500)); } else this.ctlUse('arm');
+  }
+  /** shared grab props: send my held/thrown props (10 Hz while moving, final rest pose), apply others' */
+  private netProps() {
+    const net = this.net; if (!net) return; const me = net.myId; const nowp = performance.now();
+    this.grab.props.forEach((p, i) => {
+      if (!p.key) { let k = (p.id || `g${i}`).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 36); if (this.propKeys.has(k)) k = `${k}_${i}`; p.key = k; this.propKeys.add(k); }
+      const pend = this.propPend.get(p.key);
+      if (pend) { this.propPend.delete(p.key);
+        if (!p.held && !p.mine && this.now() - (Number(pend.t) || 0) < 24 * 3600e3) {
+          const n = (k: string) => Number(pend[k]) || 0; const tp = new THREE.Vector3(n('x'), n('y'), n('z')); const tq = new THREE.Quaternion(n('qx'), n('qy'), n('qz'), n('qw')); if (tq.lengthSq() < 0.5) tq.identity(); tq.normalize();
+          if (p.g.position.distanceTo(tp) > 3) { p.g.position.copy(tp); p.g.quaternion.copy(tq); p.rt = null; } else p.rt = { p: tp, q: tq };
+          p.awake = false; p.v.set(0, 0, 0); p.spin.set(0, 0, 0); const h = String(pend.h ?? ''); p.lockT = h && h !== me ? nowp : 0;
+        } }
+      if (p.held) p.mine = true;
+      if (!p.mine) return;
+      const q = p.g.quaternion, g = p.g.position, r3 = (v: number) => Math.round(v * 1000) / 1000;
+      const send = (h: string) => { p.sendT = nowp; net.pushProp(p.key!, { x: r3(g.x), y: r3(Math.max(-29, Math.min(29, g.y))), z: r3(g.z), qx: r3(q.x), qy: r3(q.y), qz: r3(q.z), qw: r3(q.w), h }); };
+      if (p.held || p.awake) { if (nowp - (p.sendT ?? 0) > 100) send(p.held ? me : ''); }
+      else { send(''); p.mine = false; }
+    });
+  }
 
   dispose() {
     this.net?.stop(); this.net = null;
@@ -585,6 +725,7 @@ export class ShipScene {
     removeEventListener('keydown', this.onKey); removeEventListener('keyup', this.onKey); el.removeEventListener('pointerdown', this.onDown); removeEventListener('pointerup', this.onUp); removeEventListener('pointermove', this.onMove);
     el.removeEventListener('contextmenu', this.onCtx); el.removeEventListener('mousedown', this.onMouse); removeEventListener('mouseup', this.onMouse);
     document.removeEventListener('pointerlockchange', this.onLock); document.removeEventListener('visibilitychange', this.onVis); removeEventListener('blur', this.onBlur);
+    this.seqT.forEach((t) => clearTimeout(t)); this.flight?.dispose(); this.panel?.dispose();
     this.audio.dispose(); this.rocks?.dispose();
     this.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.geometry) m.geometry.dispose(); const mats = (Array.isArray(m.material) ? m.material : m.material ? [m.material] : []) as THREE.Material[]; for (const mt of mats) mt.dispose(); });
     this.rooms.forEach((r) => { r.u.lm.value?.dispose(); r.u.mask.value?.dispose(); r.env?.dispose(); });
