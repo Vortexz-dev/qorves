@@ -7,7 +7,7 @@
   let { route, reduce = false, onexit }: { route: Route; reduce?: boolean; onexit: () => void } = $props();
   let host: HTMLDivElement;
   let v: PanoHandle | null = null;
-  let node = $state<PNode>(route.nodes.find((n) => n.id === route.start) ?? route.nodes[0]);
+  let node = $state.raw<PNode>(route.nodes.find((n) => n.id === route.start) ?? route.nodes[0]);
   let busy = $state(false);
   let ready = $state(false);
   let yawDeg = $state(0);

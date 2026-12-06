@@ -14,8 +14,12 @@ vec3 samp(sampler2D t, vec3 d, vec3 top, vec3 bot){
   float yaw = atan(d.x, -d.z);            // 0 = forward (-Z), + = right
   float pitch = asin(clamp(d.y, -1.0, 1.0));
   float u = fract(0.5 + yaw / (2.0*PI));
+  float u2 = fract(u + 0.5) - 0.5;         // seam-free twin for derivatives
   float v = 0.5 + pitch / vSpan;           // vSpan = vertical radians covered by image
-  vec3 c = texture2D(t, vec2(u, clamp(v, 0.002, 0.998))).rgb;
+  vec2 du = vec2(dFdx(u), dFdy(u)); vec2 du2 = vec2(dFdx(u2), dFdy(u2));
+  vec2 g = dot(du, du) < dot(du2, du2) ? du : du2;
+  vec2 uv = vec2(u, clamp(v, 0.002, 0.998));
+  vec3 c = textureGrad(t, uv, vec2(g.x, dFdx(v)), vec2(g.y, dFdy(v))).rgb;
   float fe = 0.10;
   if (v > 1.0 - fe) c = mix(c, top, smoothstep(1.0 - fe, 1.0 + 0.25, v));
   if (v < fe) c = mix(c, bot, smoothstep(fe, -0.25, v));
