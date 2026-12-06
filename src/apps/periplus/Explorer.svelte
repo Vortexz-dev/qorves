@@ -58,7 +58,6 @@
     if (k === 'd' || k === 'arrowright') v?.look((v?.yaw ?? 0) + 0.35);
     if (k === 'i') infoOpen = !infoOpen;
     if (k === 'p') snap();
-    if (k === 'escape') onexit();
   }
   function snap() {
     if (!v) return; au.shutter(); flash = true; setTimeout(() => (flash = false), 380);

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { settings } from '../lib/settings.svelte';
-  import { closeCore, minCore } from '../desktop/wm.svelte';
+  import { closeCore, minCore, coreBack } from '../desktop/wm.svelte';
   import { ROUTES, type Route } from './periplus/routes';
   import Explorer from './periplus/Explorer.svelte';
   import * as au from './periplus/audio';
@@ -20,7 +20,8 @@
   function back() { au.tick(900, 0.05); wipe = true; setTimeout(() => { view = 'atlas'; route = null; }, reduce ? 50 : 420); setTimeout(() => (wipe = false), reduce ? 120 : 900); }
 
   onMount(() => { const t = setTimeout(toAtlas, reduce ? 300 : 3400); const k = (e: KeyboardEvent) => { if (view === 'intro') toAtlas(); }; addEventListener('keydown', k); return () => { clearTimeout(t); removeEventListener('keydown', k); }; });
-  onDestroy(() => au.dispose());
+  $effect(() => { if (view === 'walk') { if (coreBack.go !== back) coreBack.go = back; } else if (coreBack.go === back) coreBack.go = null; });
+  onDestroy(() => { if (coreBack.go === back) coreBack.go = null; au.dispose(); });
 </script>
 
 <div class="pp" data-nolb data-pp-view={view}>

@@ -62,7 +62,7 @@
   .ship .fx{background:linear-gradient(0deg,rgba(255,138,0,0) 0,rgba(255,138,0,.55) 48%,#fff 50%,rgba(255,138,0,.55) 52%,rgba(255,138,0,0) 100%);background-size:100% 30%;background-repeat:no-repeat;
     animation:shp .95s cubic-bezier(.5,0,.2,1) forwards;mix-blend-mode:screen}
   @keyframes shp{0%{background-position:0 120%;filter:hue-rotate(0)}15%{opacity:1}60%{background-position:0 -20%;filter:hue-rotate(-30deg)}70%{opacity:.8;transform:skewX(-6deg)}75%{transform:skewX(4deg)}100%{background-position:0 -20%;opacity:0}}
-  .locus .top,.locus .fx{display:none}.locus .stage{animation:none}
+  .locus .top,.locus .fx,.periplus .top,.periplus .fx{display:none}.locus .stage,.periplus .stage{animation:none}
   .core{animation:cin .35s both}
   @keyframes cin{0%{clip-path:inset(49.5% 0 49.5% 0)}100%{clip-path:inset(0)}}
   .core.closing{animation:cout .42s cubic-bezier(.7,0,.3,1) forwards}
