@@ -98,10 +98,10 @@ export class CockpitPanel {
     btn('pa', 0.465, -0.25, '#5d6670', 'GEMİ ANONSU'); btn('horn', 0.465, -0.38, '#8a5a1e', 'KORNA');
     // throttle lever in a slotted quadrant (aft, right under the pilot's left hand)
     { const u = -0.34, v = -0.3; add(box([0.25, 0.05, 0.016], dark), [u, v, 0.02]); add(box([0.21, 0.01, 0.003], rubber), [u, v, 0.0285]);
-      const piv = add(new THREE.Group(), [u, v, 0.02]); const rod = cyl(0.007, 0.13, steel, 10); rod.position.z = 0.065; piv.add(rod);
-      const grip = box([0.05, 0.045, 0.065], rubber); grip.position.z = 0.14; piv.add(grip); const cap = box([0.052, 0.047, 0.012], red); cap.position.z = 0.176; piv.add(cap);
-      const thumb = cyl(0.006, 0.006, yel, 10); thumb.position.set(0.012, -0.024, 0.155); thumb.rotation.set(0, 0, 0); piv.add(thumb);
-      mk('thr', 'lever', piv, hit([0.26, 0.08, 0.2], [u, v, 0.1]), (s) => `İTKİ %${Math.round(s.th * 100)} · TIKLA +%25 (W/S)`); }
+      const piv = add(new THREE.Group(), [u, v, 0.02]); const rod = cyl(0.007, 0.09, steel, 10); rod.position.z = 0.045; piv.add(rod);
+      const grip = box([0.045, 0.042, 0.06], rubber); grip.position.z = 0.115; piv.add(grip); const cap = box([0.047, 0.044, 0.01], red); cap.position.z = 0.149; piv.add(cap);
+      const thumb = cyl(0.006, 0.006, yel, 10); thumb.position.set(0.012, -0.022, 0.13); thumb.rotation.set(0, 0, 0); piv.add(thumb);
+      mk('thr', 'lever', piv, hit([0.26, 0.08, 0.17], [u, v, 0.085]), (s) => `İTKİ %${Math.round(s.th * 100)} · TIKLA +%25 (W/S)`); }
     g.updateMatrixWorld(true);
   }
   /** aimed control (within reach) */

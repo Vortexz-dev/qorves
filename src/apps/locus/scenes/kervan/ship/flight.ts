@@ -49,7 +49,7 @@ void main(){ float a = vUv.x * 6.2831853; vec2 q = vec2(vUv.x * 24.0, vUv.y * 60
   float sw = 0.5 + 0.5 * sin(vUv.y * 40.0 - uT * 14.0 + sin(a * 3.0) * 1.7);
   vec3 c = mix(vec3(0.03, 0.08, 0.32), vec3(0.35, 0.65, 1.4), s * s) + vec3(1.1, 0.75, 0.4) * rib * 0.35 + vec3(0.6, 0.85, 1.6) * pow(sw, 12.0) * 0.5;
   float fade = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.7, vUv.y);
-  gl_FragColor = vec4(c * fade * uA, 1.0); }`;
+  gl_FragColor = vec4(c * fade * uA * 2.4, 1.0); }`;
 
 export interface FlightOut { shake: number; fov: number; flash: number; ca: number; flick: number; scr: number; hum: number; skyGain: number }
 
@@ -76,7 +76,7 @@ export class FlightSys {
     // pilot HUD combiner (amber, additive) in front of the pilot, above the dash hood
     this.hudCv = document.createElement('canvas'); this.hudCv.width = 768; this.hudCv.height = 384;
     this.hudTex = new THREE.CanvasTexture(this.hudCv); this.hudTex.colorSpace = THREE.SRGBColorSpace;
-    this.hud = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.23), new THREE.MeshBasicMaterial({ map: this.hudTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide }));
+    this.hud = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.3), new THREE.MeshBasicMaterial({ map: this.hudTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, side: THREE.DoubleSide }));
     this.hud.position.copy(hudPos); this.hud.lookAt(hudLook); this.hud.renderOrder = 7; this.hud.visible = false; scene.add(this.hud);
   }
   get hudObj() { return this.hud; }
@@ -110,7 +110,7 @@ export class FlightSys {
     { const hot = d.ph === 'jump' || d.ph === 'spool'; (this.sMat.uniforms.uCol.value as THREE.Color).setRGB(hot ? 0.55 : 0.75, hot ? 0.75 : 0.8, hot ? 1.3 : 0.92); }
     this.streaks.visible = glassVis && ga > 0.01;
     this.tMat.uniforms.uT.value = this.t; this.tMat.uniforms.uA.value = tun; this.tunnel.visible = glassVis && tun > 0.01;
-    this.flashV = Math.max(0, this.flashV - dt * 2.2); if (d.ph !== 'spool') this.fovV += (0 - this.fovV) * Math.min(1, dt * (d.ph === 'jump' ? 0.9 : 2));
+    this.flashV = Math.max(0, this.flashV - dt * 2.8); if (d.ph !== 'spool') this.fovV += (0 - this.fovV) * Math.min(1, dt * (d.ph === 'jump' ? 0.9 : 2));
     o.shake = shake; o.fov = this.fovV; o.flash = Math.min(1, this.flashV); o.ca = ca; o.flick = flick; o.scr = scr; o.hum = hum; o.skyGain = sky;
     // HUD
     this.hud.visible = powered && d.ph !== 'off';

@@ -148,7 +148,7 @@ export class ShipScene {
     this.arms = new ArmMFDs(this.scene); this.arms.onMove = (o) => this.audio.arms(o);
     for (const it of this.man.interact) if (it.kind === 'seat' && it.room === 'cockpit' && it.eye && Math.abs(it.p[0]) > 1 && it.p[1] > 13.5) this.arms.addSeat(it.label, this.seatEye(it));
     { const pe = this.man.interact.find((i) => i.label === 'PİLOT KOLTUĞU'); const eb: V3 = pe ? this.seatEye(pe) : [-1.25, 13.97, 4.72];
-      this.flight = new FlightSys(this.scene, b2t([0, 8, 3]), b2t([eb[0], 14.86, eb[2] - 0.1]), b2t(eb)); this.flight.onStep = (ev) => this.flightStep(ev);
+      this.flight = new FlightSys(this.scene, b2t([0, 8, 3]), b2t([eb[0], 14.84, eb[2] - 0.13]), b2t(eb)); this.flight.onStep = (ev) => this.flightStep(ev);
       this.panel = new CockpitPanel(); this.scene.add(this.panel.group); this.rooms.get('cockpit')?.objs.push(this.panel.group); }
     this.updateRoom(true); this.applyMood(true);
     this.buildPost(); this.resize();
@@ -616,7 +616,7 @@ export class ShipScene {
     const L = LOCV[this.flight.loc] ?? LOCV[0]; const show = this.glassVis && !this.magenta && fo.skyGain > 0.3;
     this.planet.visible = show && L.planet > 0; if (this.rocks) this.rocks.group.visible = show && L.rocks;
     if (!this.magenta) { const sm = this.sky.material as THREE.ShaderMaterial; if (sm.uniforms?.uGain) sm.uniforms.uGain.value = Math.max(0.12, fo.skyGain) * L.gain; }
-    this.grade.uniforms.uFlash.value = fo.flash * 0.92; this.grade.uniforms.uCA.value = 0.0003 + fo.ca;
+    this.grade.uniforms.uFlash.value = fo.flash * 0.85; this.grade.uniforms.uCA.value = 0.0003 + fo.ca;
     this.panel.update(dt, this.flight.st, this.t, running(this.flight.ph), this.flight.ph === 'boot');
     this.audio.flight(dt, fo.hum, Math.min(1, this.flight.speed / 260), this.flight.ph === 'jump');
     this.flT -= dt; if (this.flT <= 0) { this.flT = 0.2; const st = this.flight.st; this.hooks.flight?.({ ph: this.flight.ph, th: st.th, loc: LOCS[this.flight.loc] ?? '', pilot: this.pilot, armed: (st.sw & SW.ARM) !== 0, speed: Math.round(this.flight.speed), power: (st.sw & SW.POWER) !== 0, ready: (st.sw & (SW.POWER | SW.PUMP | SW.IGN)) === (SW.POWER | SW.PUMP | SW.IGN) }); }
@@ -674,7 +674,7 @@ export class ShipScene {
       case 'pd': this.audio.fx('knob', wp); this.shipAct({ pd: (st.pd + 1) % 3 }); break;
       case 'arm':
         if (!(st.sw & SW.ARM)) { this.audio.fx('guard', wp); this.shipAct({ sw: st.sw | SW.ARM }); }
-        else if (d.ph === 'idle') { this.audio.fx('sw', wp); this.shipAct({ ph: 'jmp', ts: now, pl: d.loc, loc: (d.loc + 1) % LOCS.length, sw: st.sw & ~SW.ARM }); }
+        else if (d.ph === 'idle') { this.audio.fx('sw', wp); this.shipAct({ ph: 'jmp', ts: now, pl: d.loc, loc: (d.loc + 1) % LOCS.length, sw: st.sw & ~SW.ARM, th: Math.max(st.th, 0.3) }); }
         else { this.audio.fx('err'); this.hooks.deck(d.ph === 'spool' || d.ph === 'jump' || d.ph === 'exit' ? 'SIÇRAMA SÜRÜYOR' : 'SIÇRAMA İÇİN MOTORLAR ÇALIŞMALI'); }
         break;
       case 'thr': if (running(d.ph)) { this.audio.fx('lever', wp); this.shipAct({ th: st.th >= 0.99 ? 0 : Math.min(1, Math.round(st.th * 4 + 1) / 4) }); } else { this.audio.fx('err'); this.hooks.deck('ÖNCE MOTORLARI ÇALIŞTIR'); } break;
