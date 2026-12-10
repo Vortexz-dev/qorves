@@ -59,7 +59,7 @@
             </div>
           </button>
         {/each}
-        <div class="pc soon"><div class="tx"><div class="pl">Yakında</div><h3>Yeni rotalar</h3><p>Atlas büyüyecek. Hangi şehri, hangi sokağı görmek istediğini DM'e söyle.</p></div></div>
+        <div class="pc soon"><div class="tx"><div class="pl">Yakında</div><h3>Libertas · Senet Mahallesi</h3><p>İlk gerçek rota hazırlanıyor: Concordia'nın başkentinde, adım adım yürünebilir bir mahalle sokağı.</p></div></div>
       </div>
     </div>
   {/if}
