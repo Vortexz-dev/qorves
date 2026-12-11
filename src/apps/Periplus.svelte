@@ -13,6 +13,7 @@
 
   function toAtlas() { if (view === 'intro') { view = 'atlas'; au.tick(1200, 0.04); } }
   function open(r: Route) {
+    if (r.locked) return;
     au.whoosh(); wipe = true;
     setTimeout(() => { route = r; view = 'walk'; }, reduce ? 50 : 520);
     setTimeout(() => (wipe = false), reduce ? 120 : 1150);
@@ -48,18 +49,33 @@
       </section>
       <div class="grid">
         {#each ROUTES as r, i (r.id)}
-          <button type="button" class="pc" style:--acc={r.accent} style:animation-delay="{i * 120}ms" onclick={() => open(r)}>
-            <div class="ph"><img src={r.cover} alt="" loading="eager" /><span class="stamp">{r.system.toUpperCase()}</span></div>
-            <div class="tx">
-              <div class="pl">{r.place}</div>
-              <h3>{r.title}</h3>
-              <p>{r.blurb}</p>
-              <div class="meta"><span>{r.nodes.length} durak</span><span>Tehlike {r.danger}</span><span>{r.time}</span></div>
-              <div class="tags">{#each r.tags as t}<i>{t}</i>{/each}</div>
+          {#if r.locked}
+            <div class="pc locked" style:--acc={r.accent} style:animation-delay="{i * 120}ms" aria-disabled="true">
+              <div class="ph"><img src={r.cover} alt="" loading="eager" /><span class="stamp lock">ARŞİVDE · GELİŞTİRİLİYOR</span></div>
+              <div class="tx">
+                <div class="pl">{r.place}</div>
+                <h3>{r.title}</h3>
+                <p>{r.blurb}</p>
+                <div class="meta"><span>{r.nodes.length} durak</span><span>Arşivde</span></div>
+                <div class="tags">{#each r.tags as t}<i>{t}</i>{/each}</div>
+              </div>
             </div>
-          </button>
+          {:else}
+            <button type="button" class="pc" style:--acc={r.accent} style:animation-delay="{i * 120}ms" onclick={() => open(r)}>
+              <div class="ph"><img src={r.cover} alt="" loading="eager" /><span class="stamp">{r.system.toUpperCase()}</span></div>
+              <div class="tx">
+                <div class="pl">{r.place}</div>
+                <h3>{r.title}</h3>
+                <p>{r.blurb}</p>
+                <div class="meta"><span>{r.nodes.length} durak</span><span>Tehlike {r.danger}</span><span>{r.time}</span></div>
+                <div class="tags">{#each r.tags as t}<i>{t}</i>{/each}</div>
+              </div>
+            </button>
+          {/if}
         {/each}
-        <div class="pc soon"><div class="tx"><div class="pl">Yakında</div><h3>Libertas · Senet Mahallesi</h3><p>İlk gerçek rota hazırlanıyor: Concordia'nın başkentinde, adım adım yürünebilir bir mahalle sokağı.</p></div></div>
+        {#if !ROUTES.some((r) => !r.locked)}
+          <div class="pc soon"><div class="tx"><div class="pl">Yakında</div><h3>Yeni rotalar hazırlanıyor</h3><p>Qorves'un sokakları ve güzel yerleri yakında buraya eklenecek. Yeni bir konum üzerinde çalışıyoruz.</p></div></div>
+        {/if}
       </div>
     </div>
   {/if}
@@ -112,6 +128,10 @@
   .tx p{margin:0 0 12px;font-family:Georgia,serif;font-size:13.5px;line-height:1.5;color:#3d3932}
   .meta{display:flex;gap:14px;font-size:10px;letter-spacing:.12em;color:#5d574c}
   .tags{display:flex;gap:6px;margin-top:10px}.tags i{font-style:normal;font-size:9px;letter-spacing:.14em;padding:3px 6px;border:1px solid #cfc6b3}
+  .locked{cursor:not-allowed;filter:grayscale(.55);opacity:.78}
+  .locked:hover{transform:none;box-shadow:0 1px 0 #cfc6b3,0 14px 30px -18px rgba(0,0,0,.35)}
+  .locked:hover .ph img{transform:none}
+  .stamp.lock{border-color:#e8dcc2;letter-spacing:.18em}
   .soon{cursor:default;background:transparent;box-shadow:none;border:1px dashed #bdb39f}
   .soon:hover{transform:none;box-shadow:none}
   .wipe{position:absolute;inset:0;z-index:50;pointer-events:none}

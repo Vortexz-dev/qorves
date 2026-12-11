@@ -3,7 +3,7 @@ export interface Link { to: string; yaw: number; label?: string }
 export interface PNode { id: string; img: string; x: number; y: number; heading: number; links: Link[]; note?: string; base?: string; ez?: number }
 export interface Route {
   id: string; title: string; place: string; system: string; owner: string; danger: string; time: string;
-  blurb: string; tags: string[]; amb: 'rain-port' | 'sea-dusk'; surface: 'wet' | 'stone'; accent: string; nodes: PNode[]; start: string; cover: string;
+  blurb: string; tags: string[]; amb: 'rain-port' | 'sea-dusk'; surface: 'wet' | 'stone'; accent: string; nodes: PNode[]; start: string; cover: string; locked?: boolean;
 }
 const base = (import.meta.env.BASE_URL || '/') + 'pano/';
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -45,6 +45,6 @@ const libNodes = sceneGraph('libertas', lib, {
 export const ROUTES: Route[] = libNodes.length ? [{
   id: 'libertas', title: 'Senet Mahallesi → Kürsü Meydanı', place: 'Libertas · Senet Mahallesi', system: 'Concordia', owner: 'Hür Liman',
   danger: 'Düşük', time: 'Yağmur sonrası, ikindi', blurb: 'Islak bir mahalle caddesi, dumanlı bir ara sokak ve kürsünün beklediği meydan.',
-  tags: ['Şehir', 'Islak sokak', 'Kürsü'], amb: 'rain-port', surface: 'wet', accent: '#c9a25a', nodes: libNodes, start: libNodes[0].id, cover: libNodes[0].img,
+  tags: ['Şehir', 'Islak sokak', 'Kürsü'], amb: 'rain-port', surface: 'wet', accent: '#c9a25a', nodes: libNodes, start: libNodes[0].id, cover: libNodes[0].img, locked: true,
 }] : [];
 export const routeById = (id: string) => ROUTES.find((r) => r.id === id);
