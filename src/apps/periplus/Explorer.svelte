@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { createViewer, preload, type PanoHandle } from './viewer';
+  import { createViewer, type PanoHandle, type Stop3 } from './viewer3';
   import type { Route, PNode } from './routes';
   import * as au from './audio';
 
@@ -29,6 +29,8 @@
   const edges = route.nodes.flatMap((n) => n.links.filter((l) => l.to > n.id).map((l) => [n, byId(l.to)] as const));
   const seen = $state<Record<string, true>>({});
 
+  const s3 = (n: PNode): Stop3 => ({ id: n.id, base: n.base ?? '', wx: n.x, wy: n.y, ez: n.ez ?? 1.65, heading: n.heading });
+  const pre = (ns: PNode[]) => (v as unknown as { preload?: (x: Stop3[]) => void })?.preload?.(ns.map(s3));
   function onframe() {
     if (!v) return;
     yawDeg = ((v.yaw * 180) / Math.PI) % 360;
@@ -42,9 +44,9 @@
     if (busy || !v) return; const l = node.links[li]; if (!l) return;
     busy = true; const next = byId(l.to);
     au.steps(route.surface, reduce ? 1 : 3);
-    await v.step(next.img, l.yaw, reduce ? 260 : 950, next.heading - node.heading);
+    await v.step(s3(next), l.yaw, reduce ? 260 : 950, next.heading - node.heading);
     node = next; seen[node.id] = true; busy = false;
-    preload(node.links.map((x) => byId(x.to).img));
+    pre([node, ...node.links.map((x) => byId(x.to))]);
     if (node.note) { toast = node.note; setTimeout(() => { if (toast === node.note) toast = ''; }, 5200); }
     if (node.links.length === 1) au.tick(980, 0.06);
   }
@@ -77,8 +79,8 @@
 
   onMount(async () => {
     v = createViewer(host, { reduce, onframe });
-    await v.setNode(node.img); ready = true; seen[node.id] = true;
-    preload(route.nodes.map((n) => n.img));
+    await v.setNode(s3(node)); ready = true; seen[node.id] = true;
+    pre([node, ...node.links.map((x) => byId(x.to))]);
     au.startAmbience(route.amb);
     if (node.note) { toast = node.note; setTimeout(() => (toast = ''), 5200); }
     (window as any).__pp = { go, get node() { return node.id; }, v };
