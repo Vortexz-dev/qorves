@@ -29,7 +29,7 @@
   const edges = route.nodes.flatMap((n) => n.links.filter((l) => l.to > n.id).map((l) => [n, byId(l.to)] as const));
   const seen = $state<Record<string, true>>({});
 
-  const s3 = (n: PNode): Stop3 => ({ id: n.id, base: n.base ?? '', wx: n.x, wy: n.y, ez: n.ez ?? 1.65, heading: n.heading });
+  const s3 = (n: PNode): Stop3 => ({ id: n.id, base: n.base ?? '', wx: n.x, wy: n.y, ez: n.ez ?? 1.65, heading: n.heading, hasDepth: n.hasDepth });
   const pre = (ns: PNode[]) => (v as unknown as { preload?: (x: Stop3[]) => void })?.preload?.(ns.map(s3));
   function onframe() {
     if (!v) return;

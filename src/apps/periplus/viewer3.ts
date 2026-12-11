@@ -2,7 +2,7 @@
 // Blender world (X right, Y forward, Z up) -> three (X, Z, -Y). Yaw + = toward +X. Each stop pano is rendered facing its heading.
 import * as THREE from 'three';
 
-export interface Stop3 { id: string; base: string; wx: number; wy: number; ez: number; heading: number }
+export interface Stop3 { id: string; base: string; wx: number; wy: number; ez: number; heading: number; hasDepth?: boolean }
 export interface PanoHandle {
   setNode(n: Stop3): Promise<void>;
   step(n: Stop3, moveYaw: number, ms?: number, turn?: number): Promise<void>;
@@ -67,7 +67,7 @@ export function createViewer(host: HTMLElement, opts: { reduce?: boolean; onfram
       })));
       if (gg.dead) return; gg.level = lv; gg.tex.forEach((tx) => { tx.needsUpdate = true; if (gg !== cur) renderer.initTexture(tx); }); // pre-upload off-screen stops so the flight never stalls on uploads
     };
-    const depthP = fetch(`${n.base}depth.bin`).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => { if (b) { const u16 = new Uint16Array(b); const f = new Float32Array(u16.length); for (let i = 0; i < u16.length; i++) f[i] = u16[i] / 100; gg.depth = f; } }).catch(() => {});
+    const depthP = (n.hasDepth === false ? Promise.resolve<ArrayBuffer | null>(null) : fetch(`${n.base}depth.bin`).then((r) => (r.ok ? r.arrayBuffer() : null))).then((b) => { if (b) { const u16 = new Uint16Array(b); const f = new Float32Array(u16.length); for (let i = 0; i < u16.length; i++) f[i] = u16[i] / 100; gg.depth = f; } }).catch(() => {});
     g.ready = Promise.all([drawLevel(0).then(() => drawLevel(1)), depthP]).then(() => {});
     g.full = g.ready.then(() => drawLevel(2)).then(() => drawLevel(3));
     cache.set(n.id, g); return g;
